@@ -24,10 +24,14 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: "true"
       ANDROID_API_LEVEL: "35"
       ANDROID_NDK_VERSION: "26.3.11579264"
+      RUSTUP_TOOLCHAIN: "stable"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Remove Windows-only rust-toolchain.toml overrides on Linux runner
+        run: rm -f rust-toolchain.toml src-tauri/rust-toolchain.toml
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
