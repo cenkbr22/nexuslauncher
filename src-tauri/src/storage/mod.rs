@@ -514,7 +514,6 @@ impl StorageManager {
         })
     }
 
-    #[cfg(test)]
     pub fn with_dir(base_dir: PathBuf) -> Result<Self> {
         let manifests_dir = base_dir.join("manifests");
         fs::create_dir_all(&base_dir)?;
