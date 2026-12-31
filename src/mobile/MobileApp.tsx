@@ -270,17 +270,73 @@ export default function MobileApp() {
       if (fg.store_url) void api.openExternalUrl(fg.store_url);
       return;
     }
+    const targetId = accountId ?? activeAccount?.account_id;
+    if (!targetId) {
+      notify("error", "Önce bir Epic hesabı bağlayın");
+      return;
+    }
     setClaimingId(fg.id);
     try {
-      const url = await api.getFreeGamePurchaseUrl(
-        fg.id,
-        fg.namespace,
-        accountId ?? activeAccount?.account_id
-      );
+      const res = await api.claimFreeGameQuick({
+        offerId: fg.id,
+        namespace: fg.namespace,
+        accountId: targetId,
+      });
+      if (res.status === "claimed") {
+        notify("success", `${fg.title} hesabına eklendi!`, res.display_name);
+        return;
+      }
+      if (res.status === "already_owned") {
+        notify("info", `${fg.title} zaten hesabında var`, res.display_name);
+        return;
+      }
+      // Fallback only when Epic requires captcha / manual confirmation
+      const url = await api.getFreeGamePurchaseUrl(fg.id, fg.namespace, targetId);
       await api.openExternalUrl(url);
-      notify("info", "Ödeme ekranı tarayıcıda açıldı", fg.title);
+      notify(
+        "info",
+        "Epic ek onay istedi — tarayıcıda açıldı",
+        `${res.display_name} • ${res.message}`
+      );
     } catch (e) {
       notify("error", "Ücretsiz oyun alınamadı", errorMessage(e));
+    } finally {
+      setClaimingId(null);
+    }
+  };
+
+  const handleClaimFreeAllMobile = async (fg: EpicFreeGame) => {
+    if (fg.status !== "free_now" || accounts.length === 0) return;
+    setClaimingId(fg.id);
+    let claimed = 0;
+    let owned = 0;
+    let fallback = 0;
+    let failed = 0;
+    try {
+      for (const acc of accounts) {
+        try {
+          const res = await api.claimFreeGameQuick({
+            offerId: fg.id,
+            namespace: fg.namespace,
+            accountId: acc.account_id,
+          });
+          if (res.status === "claimed") claimed++;
+          else if (res.status === "already_owned") owned++;
+          else fallback++;
+        } catch {
+          failed++;
+        }
+      }
+      const parts: string[] = [];
+      if (claimed > 0) parts.push(`${claimed} eklendi`);
+      if (owned > 0) parts.push(`${owned} zaten vardı`);
+      if (fallback > 0) parts.push(`${fallback} onay gerekli`);
+      if (failed > 0) parts.push(`${failed} hata`);
+      notify(
+        claimed > 0 || (owned > 0 && fallback === 0 && failed === 0) ? "success" : "info",
+        `${fg.title} — Toplu alım tamamlandı`,
+        parts.join(" · ")
+      );
     } finally {
       setClaimingId(null);
     }
@@ -323,9 +379,13 @@ export default function MobileApp() {
   return (
     <div
       className="h-[100dvh] w-full flex flex-col bg-[#0c0d11] text-[#f4f4f6] overflow-hidden select-none"
-      style={{
-        paddingTop: "env(safe-area-inset-top)",
-      }}
+      style={
+        {
+          paddingTop: "env(safe-area-inset-top)",
+          "--sidebar-offset": "0px",
+          "--topbar-offset": "52px",
+        } as React.CSSProperties
+      }
     >
       {/* Compact Mobile Top Header */}
       <header className="h-[52px] shrink-0 px-3.5 border-b border-white/[0.07] bg-[#0d0e13]/95 backdrop-blur flex items-center justify-between gap-2.5">
@@ -567,7 +627,11 @@ export default function MobileApp() {
                             ) : (
                               <ArrowUpRight className="w-3.5 h-3.5" />
                             )}
-                            {isFree ? "Ücretsiz Al" : "İncele"}
+                            {claimingId === fg.id
+                              ? "Alınıyor..."
+                              : isFree
+                              ? "Ücretsiz Al"
+                              : "İncele"}
                           </button>
                         </div>
                       </div>
@@ -687,14 +751,26 @@ export default function MobileApp() {
                         </span>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={claimingId === fg.id}
-                      onClick={() => void handleClaimFreeMobile(fg)}
-                      className="h-9 px-3.5 rounded-[8px] bg-[#0078f2] text-white text-[12px] font-semibold shrink-0"
-                    >
-                      {isFree ? "Al" : "İncele"}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isFree && accounts.length > 1 && (
+                        <button
+                          type="button"
+                          disabled={claimingId === fg.id}
+                          onClick={() => void handleClaimFreeAllMobile(fg)}
+                          className="h-9 px-2.5 rounded-[8px] bg-white/[0.08] text-[#dbeafe] text-[11px] font-semibold"
+                        >
+                          Tümü
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={claimingId === fg.id}
+                        onClick={() => void handleClaimFreeMobile(fg)}
+                        className="h-9 px-3.5 rounded-[8px] bg-[#0078f2] text-white text-[12px] font-semibold shrink-0 disabled:opacity-60"
+                      >
+                        {claimingId === fg.id ? "Alınıyor..." : isFree ? "Al" : "İncele"}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

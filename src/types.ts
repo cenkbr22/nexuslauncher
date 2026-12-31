@@ -958,6 +958,7 @@ export interface ShopCatalogEntry {
   icon_url: string | null;
   display_images: string[];
   out_date: string | null;
+  in_date?: string | null;
   item_ids: string[];
   item_grant_labels: string[];
 }

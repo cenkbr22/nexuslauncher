@@ -77,7 +77,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config python3-pil
 
       - name: Install npm dependencies
         run: npm ci || npm install
@@ -85,10 +85,71 @@ jobs:
       - name: Build lightweight mobile frontend (no Three.js / 3D assets)
         run: npm run build:mobile
 
-      - name: Initialize Tauri 2 Android project & generate app icons from NL logo
+      - name: Initialize Tauri 2 Android project & generate adaptive app icons from NL logo
         run: |
           npx tauri android init --ci
           npx tauri icon src-tauri/icons/icon.png
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image, ImageDraw
+
+          res_dir = Path("src-tauri/gen/android/app/src/main/res")
+          fg_src = Image.open("src-tauri/icons/android_foreground.png").convert("RGBA")
+          bg_src = Image.open("src-tauri/icons/android_background.png").convert("RGBA")
+          legacy_src = Image.open("src-tauri/icons/android_legacy.png").convert("RGBA")
+
+          # Adaptive foreground/background (108dp base)
+          adaptive_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          legacy_sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          for folder, sz in adaptive_sizes.items():
+              d = res_dir / folder
+              d.mkdir(parents=True, exist_ok=True)
+              fg_src.resize((sz, sz), Image.Resampling.LANCZOS).save(d / "ic_launcher_foreground.png")
+              bg_src.resize((sz, sz), Image.Resampling.LANCZOS).save(d / "ic_launcher_background.png")
+
+          for folder, sz in legacy_sizes.items():
+              d = res_dir / folder
+              d.mkdir(parents=True, exist_ok=True)
+              sq = legacy_src.resize((sz, sz), Image.Resampling.LANCZOS)
+              # Rounded square legacy icon
+              rm = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(rm).rounded_rectangle((0, 0, sz - 1, sz - 1), radius=max(6, int(sz * 0.2)), fill=255)
+              sq_out = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              sq_out.paste(sq, (0, 0), rm)
+              sq_out.save(d / "ic_launcher.png")
+              # Circular round icon
+              cm = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(cm).ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              rd_out = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              rd_out.paste(sq, (0, 0), cm)
+              rd_out.save(d / "ic_launcher_round.png")
+
+          # Adaptive icon XML pointing directly to our clean background + NL foreground layers
+          anydpi = res_dir / "mipmap-anydpi-v26"
+          anydpi.mkdir(parents=True, exist_ok=True)
+          xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@mipmap/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          """
+          (anydpi / "ic_launcher.xml").write_text(xml, encoding="utf-8")
+          (anydpi / "ic_launcher_round.xml").write_text(xml, encoding="utf-8")
+          print("Installed clean adaptive NL Android icons across all densities!")
+          PY
 
       - name: Configure minSdk 24 (Android 7.0+) & 32-bit/64-bit split APKs
         run: |

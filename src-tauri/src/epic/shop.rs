@@ -82,6 +82,8 @@ pub struct ShopCatalogEntry {
     pub icon_url: Option<String>,
     pub display_images: Vec<String>,
     pub out_date: Option<String>,
+    #[serde(default)]
+    pub in_date: Option<String>,
     pub item_ids: Vec<String>,
     pub item_grant_labels: Vec<String>,
 }
@@ -205,6 +207,7 @@ struct ShopVisualEnrichment {
     giftable: bool,
     refundable: bool,
     out_date: Option<String>,
+    in_date: Option<String>,
     name: Option<String>,
     description: Option<String>,
     artist: Option<String>,
@@ -590,6 +593,11 @@ fn parse_visual_enrichment(body: &Value) -> HashMap<String, ShopVisualEnrichment
                 .get("outDate")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty() && !s.starts_with("9999"))
+                .map(|s| s.to_string()),
+            in_date: e
+                .get("inDate")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && !s.starts_with("0001"))
                 .map(|s| s.to_string()),
             ..Default::default()
         };
@@ -1730,6 +1738,10 @@ fn build_shop_overview_from_epic(
                     .or_else(|| enrich.and_then(|en| en.out_date.as_deref()))
                     .filter(|s| !s.starts_with("9999"))
                     .map(|s| s.to_string());
+                let in_date = get_meta_str(ce, "InDate")
+                    .or_else(|| enrich.and_then(|en| en.in_date.as_deref()))
+                    .filter(|s| !s.is_empty() && !s.starts_with("0001"))
+                    .map(|s| s.to_string());
                 let is_leaving_today = out_date
                     .as_deref()
                     .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
@@ -1797,6 +1809,7 @@ fn build_shop_overview_from_epic(
                     icon_url,
                     display_images,
                     out_date,
+                    in_date,
                     item_ids,
                     item_grant_labels: final_grant_labels,
                 });
@@ -1932,6 +1945,7 @@ fn build_shop_overview_from_epic(
             icon_url: en.primary_image.clone(),
             display_images: en.display_images.clone(),
             out_date: en.out_date.clone(),
+            in_date: en.in_date.clone(),
             item_ids: en.item_ids.clone(),
             item_grant_labels: en.grant_labels.clone(),
         });

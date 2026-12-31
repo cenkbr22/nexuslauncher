@@ -229,7 +229,54 @@ const ICON_GIFT = "https://bot.withsay.com/assets/gift.webp";
 const ICON_RETURN = "https://bot.withsay.com/assets/return.webp";
 
 type ShopSubTab = "browse" | "gift" | "refund" | "wishlist";
-type BrowseFilter = "all" | "bundles" | "unowned" | "giftable";
+type BrowseFilter = "all" | "changed" | "bundles" | "unowned" | "giftable";
+
+const SHOP_SNAPSHOT_KEY = "nexus_shop_snapshot_v1";
+
+function getUtcDayKey(ts = Date.now()): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+/**
+ * Returns true if an entry entered the shop in the current rotation ("Dünden Farklı"):
+ * - Checks `in_date` against the latest UTC 00:00 Fortnite shop reset (with small tolerance)
+ * - Also checks against the saved previous day's `localStorage` offer_id snapshot
+ * - Falls back to `banner_text` containing "yeni" / "new" when no date/snapshot exists
+ */
+function isEntryDifferentFromYesterday(
+  entry: ShopCatalogEntry,
+  prevOfferIds: Set<string> | null
+): boolean {
+  if (prevOfferIds && prevOfferIds.size > 0 && !prevOfferIds.has(entry.offer_id)) {
+    return true;
+  }
+  if (entry.in_date) {
+    const inMs = Date.parse(entry.in_date);
+    if (!Number.isNaN(inMs)) {
+      const now = new Date();
+      const todayResetMs = Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate(),
+        0,
+        0,
+        0
+      );
+      // Anything added since the current rotation started (with 2h grace) or within the last 26h
+      if (inMs >= todayResetMs - 2 * 3600_000 || Date.now() - inMs <= 26 * 3600_000) {
+        return true;
+      }
+    }
+  }
+  if (
+    entry.banner_text &&
+    (entry.banner_text.toLowerCase().includes("yeni") ||
+      entry.banner_text.toLowerCase() === "new")
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const GIFT_WRAPS: Array<{
   id: string;
@@ -1348,11 +1395,71 @@ export function ShopPage({
     }
   }, [selectedAccountId, subTab, loadShop, loadFriends, loadRefunds, loadSupporterHistory]);
 
+  const prevShopOfferIds = useMemo(() => {
+    if (!shop || shop.entries.length === 0) return null;
+    try {
+      const todayKey = getUtcDayKey();
+      const raw = localStorage.getItem(SHOP_SNAPSHOT_KEY);
+      const parsed = raw
+        ? (JSON.parse(raw) as {
+            todayKey?: string;
+            todayIds?: string[];
+            prevKey?: string;
+            prevIds?: string[];
+          })
+        : null;
+
+      let prevIds: string[] = [];
+      if (parsed?.todayKey && parsed.todayKey !== todayKey && Array.isArray(parsed.todayIds)) {
+        // Day rolled over: yesterday's snapshot becomes prevIds
+        prevIds = parsed.todayIds;
+        localStorage.setItem(
+          SHOP_SNAPSHOT_KEY,
+          JSON.stringify({
+            todayKey,
+            todayIds: shop.entries.map((e) => e.offer_id),
+            prevKey: parsed.todayKey,
+            prevIds,
+          })
+        );
+      } else {
+        if (Array.isArray(parsed?.prevIds)) {
+          prevIds = parsed.prevIds;
+        }
+        if (!parsed?.todayKey || parsed.todayKey !== todayKey) {
+          localStorage.setItem(
+            SHOP_SNAPSHOT_KEY,
+            JSON.stringify({
+              todayKey,
+              todayIds: shop.entries.map((e) => e.offer_id),
+              prevKey: parsed?.prevKey,
+              prevIds,
+            })
+          );
+        }
+      }
+      return prevIds.length > 0 ? new Set(prevIds) : null;
+    } catch {
+      return null;
+    }
+  }, [shop]);
+
+  const changedTodayCount = useMemo(() => {
+    if (!shop) return 0;
+    return shop.entries.filter((e) => isEntryDifferentFromYesterday(e, prevShopOfferIds)).length;
+  }, [shop, prevShopOfferIds]);
+
   const filteredBrowseEntries = useMemo(() => {
     if (!shop) return [];
     const q = search.trim().toLowerCase();
     return shop.entries.filter((entry) => {
       if (selectedSectionId !== "all" && entry.section_id !== selectedSectionId) {
+        return false;
+      }
+      if (
+        browseFilter === "changed" &&
+        !isEntryDifferentFromYesterday(entry, prevShopOfferIds)
+      ) {
         return false;
       }
       if (browseFilter === "bundles" && !entry.is_bundle) return false;
@@ -1364,7 +1471,7 @@ export function ShopPage({
       }
       return true;
     });
-  }, [shop, search, browseFilter, selectedSectionId]);
+  }, [shop, search, browseFilter, selectedSectionId, prevShopOfferIds]);
 
   const groupedSections = useMemo(() => {
     if (!shop) return [];
@@ -1832,8 +1939,8 @@ export function ShopPage({
       )}
 
       <div
-        className={`relative z-[1] py-7 pr-7 space-y-5 max-w-[1440px] mx-auto ${
-          activeRailSections.length > 1 ? "pl-7 lg:pl-16" : "pl-7"
+        className={`relative z-[1] py-4 sm:py-7 pr-3.5 sm:pr-7 space-y-5 max-w-[1440px] mx-auto ${
+          activeRailSections.length > 1 ? "pl-3.5 sm:pl-7 lg:pl-16" : "pl-3.5 sm:pl-7"
         }`}
       >
         {/* Top Bar */}
@@ -2048,10 +2155,17 @@ export function ShopPage({
                 )}
               </div>
 
-              <div className="flex items-center gap-1 bg-[#0e111a]/85 backdrop-blur border border-white/[0.14] rounded-[8px] p-1">
+              <div className="flex flex-wrap items-center gap-1 bg-[#0e111a]/85 backdrop-blur border border-white/[0.14] rounded-[8px] p-1">
                 {(
                   [
                     { id: "all", label: "Tümü" },
+                    {
+                      id: "changed",
+                      label:
+                        changedTodayCount > 0
+                          ? `Dünden Farklı (${changedTodayCount})`
+                          : "Dünden Farklı",
+                    },
                     { id: "bundles", label: "Paketler" },
                     { id: "unowned", label: "Almadıklarım" },
                   ] as const
@@ -2059,9 +2173,11 @@ export function ShopPage({
                   <button
                     key={f.id}
                     onClick={() => setBrowseFilter(f.id)}
-                    className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors ${
+                    className={`h-7 px-2.5 rounded-[6px] text-[12px] font-semibold transition-colors whitespace-nowrap ${
                       browseFilter === f.id
                         ? "bg-white text-[#0f1118]"
+                        : f.id === "changed"
+                        ? "text-[#38bdf8] hover:text-white"
                         : "text-white/75 hover:text-white"
                     }`}
                   >
