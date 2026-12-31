@@ -937,9 +937,86 @@ export function FortniteHubPage({
   }
 
   return (
-    <div className="h-full flex min-h-0 overflow-hidden bg-[#0c0d11]">
-      {/* ── LEFT ACCOUNT RAIL ───────────────────────────────────────────────── */}
-      <aside className="w-[242px] xl:w-[258px] shrink-0 border-r border-white/[0.06] bg-[#101116] flex flex-col min-h-0">
+    <div className="h-full flex flex-col md:flex-row min-h-0 overflow-hidden bg-[#0c0d11]">
+      {/* ── MOBILE HORIZONTAL ACCOUNT BAR (<768px) ──────────────────────────── */}
+      <div className="md:hidden shrink-0 border-b border-white/[0.06] bg-[#101116] px-3 py-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={VBUCKS_ICON_URL}
+              alt="V-Papel"
+              className="w-4 h-4 object-contain shrink-0"
+            />
+            <span className="text-[11.5px] font-medium text-[#9fb3cc] truncate">
+              Toplam:
+            </span>
+            <span className="text-[12.5px] font-bold text-white tabular-nums">
+              {totalVbucksDisplay !== null
+                ? totalVbucksDisplay.toLocaleString("tr-TR")
+                : "—"}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadBulkVbucks()}
+              disabled={bulkLoading}
+              className="w-6 h-6 rounded-[6px] text-[#7892b0] hover:text-white flex items-center justify-center"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${
+                  bulkLoading ? "animate-spin text-[#38bdf8]" : ""
+                }`}
+              />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAddAccount}
+            className="h-7 px-2.5 rounded-[7px] bg-white/[0.07] text-[#e4e6ef] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+          >
+            <Plus className="w-3 h-3" />
+            Ekle
+          </button>
+        </div>
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          {accounts.map((acc) => {
+            const selected = acc.account_id === selectedAccountId;
+            const liveOvVal =
+              overview && overview.account_id === acc.account_id
+                ? overview.vbucks.total
+                : overviewCacheRef.current[acc.account_id]?.vbucks.total;
+            const vbCount = bulkVbucksByAcc[acc.account_id] ?? liveOvVal;
+            return (
+              <button
+                key={acc.account_id}
+                type="button"
+                onClick={() => setSelectedAccountId(acc.account_id)}
+                className={`shrink-0 flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-[10px] border transition-colors ${
+                  selected
+                    ? "bg-[#38bdf8]/15 border-[#38bdf8]/45 text-white"
+                    : "bg-[#151720] border-white/[0.08] text-[#b4b7c5]"
+                }`}
+              >
+                <AccountAvatar account={acc} size="xs" />
+                <div className="text-left leading-tight">
+                  <div className="text-[11.5px] font-semibold max-w-[96px] truncate">
+                    {acc.display_name}
+                  </div>
+                  <div className="text-[10px] text-[#8ab4d8] tabular-nums">
+                    {!acc.session_valid
+                      ? "Oturum doldu"
+                      : vbCount !== undefined
+                      ? `${vbCount.toLocaleString("tr-TR")} V-P`
+                      : "—"}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── LEFT ACCOUNT RAIL (Desktop ≥768px) ──────────────────────────────── */}
+      <aside className="hidden md:flex w-[242px] xl:w-[258px] shrink-0 border-r border-white/[0.06] bg-[#101116] flex-col min-h-0">
         <div className="h-[52px] shrink-0 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-semibold text-[#f4f4f6]">
@@ -1113,9 +1190,9 @@ export function FortniteHubPage({
       {/* ── RIGHT WORKSPACE ─────────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         {/* Minimal Unified Header + Tabs */}
-        <header className="shrink-0 px-7 pt-4 border-b border-white/[0.06] bg-[#101117]">
-          <div className="flex items-center justify-between gap-3 pb-3.5">
-            <div className="flex items-center gap-3 min-w-0">
+        <header className="shrink-0 px-3.5 md:px-7 pt-3 md:pt-4 border-b border-white/[0.06] bg-[#101117]">
+          <div className="flex items-center justify-between gap-2 md:gap-3 pb-3">
+            <div className="flex items-center gap-2 md:gap-3 min-w-0">
               {selectedAccountObj && (
                 <AccountAvatar account={selectedAccountObj} size="sm" />
               )}
@@ -1169,7 +1246,7 @@ export function FortniteHubPage({
             </button>
           </div>
 
-          <nav className="flex items-center gap-6 -mb-px overflow-x-auto">
+          <nav className="flex items-center gap-4 md:gap-6 -mb-px overflow-x-auto">
             {(
               [
                 {
@@ -1243,7 +1320,7 @@ export function FortniteHubPage({
         </header>
 
         {/* Airy Scrollable Workspace */}
-        <div className="flex-1 overflow-y-auto px-7 py-6">
+        <div className="flex-1 overflow-y-auto px-3.5 md:px-7 py-4 md:py-6">
           <div className="max-w-[1120px] space-y-5">
             {/* ═══════════════════════════════════════════════════════════════
                 TAB 1: GENEL BAKIŞ (SADE, FERAH, SIFIR GÖZ YORMA)
@@ -1906,7 +1983,7 @@ export function FortniteHubPage({
                         ) : null}
 
                         {userSearchOpen && addFriendInput.trim().length >= 2 && (
-                          <div className="absolute right-0 top-full mt-1.5 w-[310px] z-40 rounded-[10px] bg-[#13141b] border border-white/[0.11] shadow-[0_18px_44px_rgba(0,0,0,0.62)] overflow-hidden">
+                          <div className="absolute right-0 top-full mt-1.5 w-[310px] max-w-[calc(100vw-2rem)] z-40 rounded-[10px] bg-[#13141b] border border-white/[0.11] shadow-[0_18px_44px_rgba(0,0,0,0.62)] overflow-hidden">
                             <div className="px-3 py-1.5 border-b border-white/[0.06] flex items-center justify-between text-[10.5px] font-medium text-[#787b8a] bg-[#0f1016]">
                               <span>Epic Kullanıcıları</span>
                               {userSearchLoading ? (

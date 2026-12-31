@@ -360,7 +360,6 @@ export default function MobileApp() {
 
   const isMoreActive = [
     "fortnite",
-    "daily",
     "stw",
     "free",
     "library",
@@ -935,10 +934,11 @@ export default function MobileApp() {
         className="shrink-0 px-3 pt-2 bg-gradient-to-t from-[#0c0d11] via-[#0c0d11]/95 to-transparent"
         style={{ paddingBottom: "calc(10px + env(safe-area-inset-bottom))" }}
       >
-        <nav className="mx-auto max-w-[420px] h-[64px] rounded-[22px] bg-[#12141c]/95 backdrop-blur-xl border border-white/[0.11] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-1.5 grid grid-cols-5 items-center">
+        <nav className="mx-auto max-w-[440px] h-[64px] rounded-[22px] bg-[#12141c]/95 backdrop-blur-xl border border-white/[0.11] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-1 grid grid-cols-6 items-center">
           {(
             [
               { id: "home", label: "Ana" },
+              { id: "daily", label: "Görevler" },
               { id: "locker", label: "Dolap" },
               { id: "shop", label: "Mağaza" },
               { id: "social", label: "Sosyal" },
@@ -957,7 +957,7 @@ export default function MobileApp() {
                 onClick={() =>
                   item.id === "more" ? setMoreOpen((v) => !v) : openTab(item.id)
                 }
-                className={`relative h-[52px] rounded-[16px] flex flex-col items-center justify-center gap-1 transition-all duration-150 ${
+                className={`relative h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all duration-150 ${
                   active
                     ? "bg-[#38bdf8]/12 text-[#38bdf8]"
                     : "text-[#80889b] active:bg-white/[0.06]"
@@ -965,14 +965,14 @@ export default function MobileApp() {
               >
                 {active && (
                   <span
-                    className="absolute bottom-0.5 w-6 h-[2.5px] rounded-full bg-[#38bdf8]"
+                    className="absolute bottom-0.5 w-5 h-[2.5px] rounded-full bg-[#38bdf8]"
                     style={{ boxShadow: "0 0 10px rgba(56,189,248,0.85)" }}
                   />
                 )}
                 {item.id === "home" && (
                   <svg
                     viewBox="0 0 24 24"
-                    className="w-[21px] h-[21px]"
+                    className="w-[20px] h-[20px]"
                     style={
                       active
                         ? { filter: "drop-shadow(0 0 6px rgba(56,189,248,0.55))" }
@@ -982,6 +982,24 @@ export default function MobileApp() {
                     <path
                       fill={iconColor}
                       d="M12 2.9 3.2 10.1a1 1 0 0 0 .63 1.77H5.5v8.13A1.5 1.5 0 0 0 7 21.5h3.1a.6.6 0 0 0 .6-.6v-4.4a1.3 1.3 0 0 1 2.6 0v4.4a.6.6 0 0 0 .6.6H17a1.5 1.5 0 0 0 1.5-1.5v-8.13h1.67a1 1 0 0 0 .63-1.77L12 2.9Z"
+                    />
+                  </svg>
+                )}
+                {item.id === "daily" && (
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-[20px] h-[20px]"
+                    style={
+                      active
+                        ? { filter: "drop-shadow(0 0 6px rgba(56,189,248,0.55))" }
+                        : undefined
+                    }
+                  >
+                    <path
+                      fill={iconColor}
+                      fillRule="evenodd"
+                      clipRule="evenodd"
+                      d="M9 2.5a2 2 0 0 0-1.9 1.38H6A2.5 2.5 0 0 0 3.5 6.38V19A2.5 2.5 0 0 0 6 21.5h12a2.5 2.5 0 0 0 2.5-2.5V6.38A2.5 2.5 0 0 0 18 3.88h-1.1A2 2 0 0 0 15 2.5H9Zm0 2h6v1.2a.3.3 0 0 1-.3.3H9.3a.3.3 0 0 1-.3-.3V4.5Zm6.53 6.22a.9.9 0 0 0-1.28-1.27l-3.65 3.68-1.42-1.42a.9.9 0 1 0-1.27 1.28l2.06 2.05a.9.9 0 0 0 1.27 0l4.29-4.32Z"
                     />
                   </svg>
                 )}
@@ -1070,7 +1088,7 @@ export default function MobileApp() {
                     <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="2.1" fill={iconColor} />
                   </svg>
                 )}
-                <span className="text-[10px] font-semibold tracking-[0.01em] leading-none">
+                <span className="text-[9.5px] sm:text-[10px] font-semibold tracking-tight leading-none whitespace-nowrap">
                   {item.label}
                 </span>
               </button>
@@ -1094,6 +1112,7 @@ export default function MobileApp() {
               <span className="text-[14px] font-bold text-white">Diğer Özellikler</span>
               <button
                 type="button"
+                aria-label="Kapat"
                 onClick={() => setMoreOpen(false)}
                 className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center"
               >
