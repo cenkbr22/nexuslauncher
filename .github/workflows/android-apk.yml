@@ -104,7 +104,9 @@ jobs:
 
           # Ensure signingConfigs reads rootProject.file("keystore.properties") for installable release APKs
           if "import java.util.Properties" not in text:
-              text = "import java.io.FileInputStream\nimport java.util.Properties\n\n" + text
+              text = "import java.util.Properties\n" + text
+          if "import java.io.FileInputStream" not in text:
+              text = "import java.io.FileInputStream\n" + text
 
           if 'signingConfigs' not in text:
               signing_block = """
@@ -112,8 +114,8 @@ jobs:
               create("release") {
                   val keystorePropertiesFile = rootProject.file("keystore.properties")
                   if (keystorePropertiesFile.exists()) {
-                      val keystoreProperties = Properties().apply {
-                          load(FileInputStream(keystorePropertiesFile))
+                      val keystoreProperties = java.util.Properties().apply {
+                          java.io.FileInputStream(keystorePropertiesFile).use { load(it) }
                       }
                       storeFile = file(keystoreProperties["storeFile"] as String)
                       storePassword = keystoreProperties["storePassword"] as String
