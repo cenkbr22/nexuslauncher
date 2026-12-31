@@ -99,25 +99,8 @@ jobs:
           text = gradle_path.read_text(encoding="utf-8")
 
           # Lower minSdk to 24 for older 32-bit phones
-          text = text.replace("minSdk = 24", "minSdk = 24")
           import re
           text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 24", text)
-
-          # Add ABI split config (arm64-v8a + armeabi-v7a + universal)
-          split_block = """
-          splits {
-              abi {
-                  isEnable = true
-                  reset()
-                  include("armeabi-v7a", "arm64-v8a")
-                  isUniversalApk = true
-              }
-          }
-          """
-          if "splits {" not in text:
-              anchor = "defaultConfig {"
-              idx = text.index(anchor)
-              text = text[:idx] + split_block + "\n" + text[idx:]
 
           # Ensure signingConfigs reads rootProject.file("keystore.properties") for installable release APKs
           if "import java.util.Properties" not in text:
@@ -196,7 +179,12 @@ jobs:
 
       - name: Build release APKs (64-bit arm64-v8a + 32-bit armeabi-v7a)
         run: |
-          npx tauri android build --apk --ci --config src-tauri/tauri.android.conf.json --target armv7 aarch64
+          set -o pipefail
+          if ! npx tauri android build --apk --split-per-abi --ci --config src-tauri/tauri.android.conf.json --target armv7 aarch64 2>&1 | tee /tmp/android_build.log; then
+            TAIL_MSG=$(tail -n 35 /tmp/android_build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r//g' | cut -c1-1800)
+            echo "::error::BUILD_TAIL=${TAIL_MSG}"
+            exit 1
+          fi
 
       - name: Collect & verify signed APK artifacts
         run: |
