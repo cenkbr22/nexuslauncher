@@ -188,19 +188,30 @@ jobs:
         run: |
           mkdir -p android_out
           APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
-          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
-          cp src-tauri/gen/android/app/build/outputs/apk/*/*release*.apk android_out/ 2>/dev/null || \
-          cp src-tauri/gen/android/app/build/outputs/apk/**/*.apk android_out/
+          ZIPALIGN="${ANDROID_HOME}/build-tools/35.0.0/zipalign"
+          echo "=== Found APKs ==="
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec ls -lh {} \;
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*release*.apk" -exec cp -v {} android_out/ \;
+          if [ -z "$(ls -A android_out/*.apk 2>/dev/null)" ]; then
+            find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -exec cp -v {} android_out/ \;
+          fi
+          if [ -z "$(ls -A android_out/*.apk 2>/dev/null)" ]; then
+            echo "::error::No APK files found under src-tauri/gen/android/app/build/outputs/apk"
+            exit 1
+          fi
           for apk in android_out/*.apk; do
             echo "Checking signature: $apk"
             if ! "$APKSIGNER" verify "$apk"; then
-              echo "APK is unsigned, signing with keystore..."
+              echo "APK is unsigned, aligning and signing with keystore..."
+              ALIGNED="${apk%.apk}-aligned.apk"
+              "$ZIPALIGN" -f -p 4 "$apk" "$ALIGNED" && mv "$ALIGNED" "$apk"
               "$APKSIGNER" sign \
-                --ks "$GITHUB_WORKSPACE/nexus-release.jks" \
-                --ks-pass pass:"${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'nexusmobile123' }}" \
-                --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS || 'nexus' }}" \
-                --key-pass pass:"${{ secrets.ANDROID_KEY_PASSWORD || 'nexusmobile123' }}" \
+                --ks "$NEXUS_KS_PATH" \
+                --ks-pass pass:"$NEXUS_KS_PASS" \
+                --ks-key-alias "$NEXUS_KEY_ALIAS" \
+                --key-pass pass:"$NEXUS_KEY_PASS" \
                 "$apk"
+              "$APKSIGNER" verify "$apk"
             fi
           done
           ls -lh android_out/
