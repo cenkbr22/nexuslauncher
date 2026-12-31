@@ -1,0 +1,69 @@
+[package]
+name = "nexus-launcher"
+version = "1.0.75"
+description = "Ultra-fast Multi-Account Epic Games & Fortnite Launcher with Chunk-Level Delta Updater"
+authors = ["Nexus"]
+edition = "2021"
+
+[lib]
+name = "nexus_launcher_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+chrono = { version = "0.4", features = ["serde"] }
+flate2 = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
+sha2 = "0.10"
+p256 = { version = "0.13", features = ["ecdsa"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+hex = "0.4"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+futures-util = "0.3"
+dirs = "6"
+parking_lot = "0.12"
+url = "2"
+rayon = "1.10"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "native-tls-alpn", "gzip", "deflate", "stream", "http2"] }
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+tauri = { version = "2", features = [] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "deflate", "stream", "http2"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+winrt-toast-reborn = "0.3"
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

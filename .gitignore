@@ -1,0 +1,38 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Node & Frontend build
+node_modules
+dist
+dist-mobile
+dist-ssr
+*.local
+
+# Release / Android outputs & secrets
+release_out
+android_out
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+
+# Rust / Tauri
+src-tauri/target
+src-tauri/gen
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+
+# Skin QA generated reports & cache
+tools/skin_qa/report/
+tools/skin_qa/catalog_cache.json
+
+# Local unrelated/large data & keys
+data/

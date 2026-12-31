@@ -1,0 +1,810 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "BurbankLocker";
+  src: url("/locker-assets/burbank.otf") format("opentype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+.font-locker-heading {
+  font-family: "BurbankLocker", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  font-weight: 700;
+  font-synthesis: none;
+}
+
+@layer base {
+  :root {
+    --sidebar-offset: 224px;
+    --topbar-offset: 42px;
+    --bg-canvas: #0c0d11;
+    --bg-rail: #0d0e13;
+    --bg-surface: #13141b;
+    --bg-elevated: #1a1c26;
+    --bg-hover: #222532;
+    --border-subtle: rgba(255, 255, 255, 0.065);
+    --border-strong: rgba(255, 255, 255, 0.13);
+    --text-primary: #f4f4f6;
+    --text-secondary: #8d90a0;
+    --text-muted: #656878;
+    --accent: #f4f4f6;
+    --accent-hover: #ffffff;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0c0d11;
+    color: #f4f4f6;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  code,
+  pre {
+    user-select: text;
+  }
+}
+
+/* Native-feeling minimal dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.nexus-shell-cinematic {
+  --sidebar-offset: 64px;
+  --topbar-offset: 46px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   1:1 FORTNITE.COM/ITEM-SHOP AUTHENTIC DESIGN ARCHITECTURE
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.fn-shop-section {
+  position: relative;
+  width: 100%;
+  scroll-margin-top: 86px;
+  contain: layout style;
+}
+
+.fn-section-title {
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  font-style: italic;
+  font-weight: 900;
+  font-size: 32px;
+  line-height: 1.08;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #ffffff;
+  margin: 0;
+  text-shadow: 0 4px 16px rgba(0, 0, 0, 0.88), 0 2px 4px rgba(0, 0, 0, 0.75);
+}
+
+.fn-section-subtitle {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+  margin-top: 4px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+}
+
+/* Left Floating Vertical Section-Dot Rail (1:1 fortnite.com/item-shop) */
+.fn-left-dot-rail {
+  position: fixed;
+  left: calc(var(--sidebar-offset, 216px) + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  user-select: none;
+}
+
+.fn-left-filter-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #11131b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  border: none;
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.fn-left-filter-btn:hover {
+  background: #ffffff;
+  transform: scale(1.06);
+}
+
+.fn-left-dots-capsule {
+  width: 30px;
+  max-height: 58vh;
+  border-radius: 9999px;
+  background: rgba(12, 14, 20, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  padding: 12px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  transition: opacity 0.2s ease;
+}
+.fn-left-dots-capsule::-webkit-scrollbar {
+  display: none;
+}
+
+.fn-left-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.42);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fn-left-dot:hover {
+  background: #ffffff;
+  transform: scale(1.35);
+}
+.fn-left-dot.is-active {
+  width: 7px;
+  height: 16px;
+  background: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.95);
+}
+
+.fn-left-menu-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 268px;
+  max-height: 64vh;
+  background: rgba(11, 14, 21, 0.96);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 12px 10px 12px 12px;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.85);
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-8px) scale(0.97);
+  transform-origin: top left;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.fn-left-dot-rail:hover .fn-left-menu-card,
+.fn-left-dot-rail.is-open .fn-left-menu-card {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0) scale(1);
+}
+
+.fn-left-dot-rail:hover .fn-left-dots-capsule,
+.fn-left-dot-rail.is-open .fn-left-dots-capsule {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 1080px) {
+  .fn-left-dot-rail {
+    display: none;
+  }
+}
+
+/* 4-Column Authentic Epic Bento Grid */
+.fn-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  row-gap: 12px;
+  padding: 6px 0;
+  width: 100%;
+  align-items: stretch;
+  overflow: visible;
+}
+
+@media (max-width: 1020px) {
+  .fn-shop-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    row-gap: 10px;
+  }
+}
+
+.fn-catalog-item {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+}
+.fn-catalog-item.fn-col-1 { grid-column: span 1; }
+.fn-catalog-item.fn-col-2 { grid-column: span 2; }
+.fn-catalog-item.fn-col-3 { grid-column: span 3; }
+.fn-catalog-item.fn-col-4 { grid-column: 1 / -1; }
+
+@media (max-width: 1020px) {
+  .fn-catalog-item.fn-col-3,
+  .fn-catalog-item.fn-col-4 {
+    grid-column: span 2;
+  }
+}
+
+/* Framed Fortnite Card Container */
+.fn-shop-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+  border: none;
+  border-radius: 12px;
+  text-align: left;
+  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Exact Epic Aspect Ratios */
+.fn-catalog-item.fn-col-1 .fn-shop-card { aspect-ratio: 0.627; }
+.fn-catalog-item.fn-col-2 .fn-shop-card { aspect-ratio: 1.316; }
+.fn-catalog-item.fn-col-3 .fn-shop-card { aspect-ratio: 1.938; }
+.fn-catalog-item.fn-col-4 .fn-shop-card { aspect-ratio: 2.589; }
+
+@media (max-width: 1020px) {
+  .fn-catalog-item.fn-col-2 .fn-shop-card,
+  .fn-catalog-item.fn-col-3 .fn-shop-card,
+  .fn-catalog-item.fn-col-4 .fn-shop-card {
+    aspect-ratio: 1.316;
+  }
+}
+
+/* Signature 85% Bottom Card Plate (allows characters/bundles to poke out the top 15%) */
+.fn-card-bg-plate {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 85%;
+  border-radius: 12px;
+  background-color: #161923;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  z-index: 1;
+  pointer-events: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.fn-shop-card:hover {
+  transform: translateY(-4px) translateZ(0);
+  z-index: 25;
+}
+
+.fn-shop-card:hover .fn-card-bg-plate {
+  border-color: #ffffff;
+  border-width: 2px;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.48), 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+
+/* Official Series & Collab Aura Effects */
+.fn-card-series-effect {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.fn-effect-dc {
+  background-image:
+    radial-gradient(ellipse 90% 65% at 50% 25%, rgba(38, 165, 255, 0.42) 0%, rgba(16, 110, 240, 0.22) 45%, transparent 75%),
+    radial-gradient(circle at 50% 60%, rgba(6, 39, 93, 0.5) 0%, transparent 70%);
+}
+.fn-shop-card.fn-series-dc:hover .fn-card-bg-plate {
+  border-color: #38bdf8;
+  box-shadow: 0 0 24px rgba(16, 110, 240, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-marvel {
+  background-image:
+    radial-gradient(ellipse 90% 65% at 50% 25%, rgba(255, 51, 68, 0.44) 0%, rgba(180, 0, 20, 0.24) 45%, transparent 75%),
+    radial-gradient(circle at 50% 65%, rgba(100, 0, 10, 0.5) 0%, transparent 70%);
+}
+.fn-shop-card.fn-series-marvel:hover .fn-card-bg-plate {
+  border-color: #ff4d5a;
+  box-shadow: 0 0 24px rgba(237, 29, 36, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-starwars {
+  background-image:
+    radial-gradient(ellipse 85% 60% at 50% 30%, rgba(77, 166, 255, 0.36) 0%, rgba(10, 30, 80, 0.42) 50%, transparent 80%),
+    radial-gradient(2px 2px at 20% 30%, #ffffff 100%, transparent),
+    radial-gradient(1.5px 1.5px at 75% 22%, #ffffff 100%, transparent),
+    radial-gradient(2px 2px at 60% 65%, #ffe81f 100%, transparent);
+}
+.fn-shop-card.fn-series-starwars:hover .fn-card-bg-plate {
+  border-color: #60a5fa;
+  box-shadow: 0 0 24px rgba(37, 99, 235, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-icon {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 25%, rgba(92, 242, 243, 0.42) 0%, rgba(43, 201, 202, 0.2) 45%, transparent 75%),
+    radial-gradient(ellipse 65% 45% at 50% 70%, rgba(168, 85, 247, 0.25) 0%, transparent 70%);
+}
+.fn-shop-card.fn-series-icon:hover .fn-card-bg-plate {
+  border-color: #22d3ee;
+  box-shadow: 0 0 24px rgba(34, 211, 238, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-gaming {
+  background-image:
+    radial-gradient(ellipse 90% 65% at 50% 28%, rgba(163, 102, 255, 0.4) 0%, rgba(83, 40, 214, 0.22) 50%, transparent 75%),
+    radial-gradient(circle at 50% 70%, rgba(40, 8, 95, 0.5) 0%, transparent 70%);
+}
+.fn-shop-card.fn-series-gaming:hover .fn-card-bg-plate {
+  border-color: #c084fc;
+  box-shadow: 0 0 24px rgba(168, 85, 247, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-lava {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 28%, rgba(255, 102, 0, 0.45) 0%, rgba(180, 20, 0, 0.25) 50%, transparent 75%),
+    radial-gradient(circle at 50% 85%, rgba(255, 215, 0, 0.3) 0%, transparent 60%);
+}
+.fn-shop-card.fn-series-lava:hover .fn-card-bg-plate {
+  border-color: #fb923c;
+  box-shadow: 0 0 24px rgba(249, 115, 22, 0.8), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-frozen {
+  background-image:
+    radial-gradient(ellipse 90% 65% at 50% 25%, rgba(153, 230, 255, 0.48) 0%, rgba(0, 140, 220, 0.25) 50%, transparent 75%);
+}
+.fn-shop-card.fn-series-frozen:hover .fn-card-bg-plate {
+  border-color: #7dd3fc;
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.8), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-shadow {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 30%, rgba(166, 166, 179, 0.32) 0%, rgba(40, 40, 50, 0.5) 55%, transparent 80%);
+}
+.fn-shop-card.fn-series-shadow:hover .fn-card-bg-plate {
+  border-color: #cbd5e1;
+  box-shadow: 0 0 24px rgba(148, 163, 184, 0.6), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-dark {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 28%, rgba(223, 128, 255, 0.42) 0%, rgba(100, 0, 160, 0.28) 50%, transparent 75%);
+}
+.fn-shop-card.fn-series-dark:hover .fn-card-bg-plate {
+  border-color: #e879f9;
+  box-shadow: 0 0 24px rgba(217, 70, 239, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+.fn-effect-slurp {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 28%, rgba(51, 255, 204, 0.45) 0%, rgba(0, 180, 160, 0.25) 50%, transparent 75%);
+}
+.fn-shop-card.fn-series-slurp:hover .fn-card-bg-plate {
+  border-color: #2dd4bf;
+  box-shadow: 0 0 24px rgba(45, 212, 191, 0.75), 0 8px 28px rgba(0, 0, 0, 0.8);
+}
+
+/* Media containers: poke-out (100% height) vs framed (85% plate height) */
+.fn-card-media {
+  position: absolute;
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.fn-card-media.fn-media-poke-out {
+  height: 100%;
+  inset: 0;
+}
+.fn-card-media.fn-media-framed {
+  height: 85%;
+  bottom: 0;
+  left: 0;
+}
+
+.fn-card-art {
+  position: absolute;
+  left: 50%;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 0.28s ease-out, transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes fnCardShimmerMove {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.fn-card-shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+  z-index: 1;
+}
+
+.fn-card-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.08) 45%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.08) 55%,
+    transparent 80%
+  );
+  animation: fnCardShimmerMove 1.35s ease-in-out infinite;
+}
+
+/* Exact per-type artwork framing & hover scale matching site/index.html & fortnite.com/item-shop */
+.fn-shop-card.fn-card-bundle-4 .fn-card-art { top: 108%; transform: translate(-50%, -50%) scale(2.28); object-fit: contain; }
+.fn-shop-card.fn-card-bundle-4:hover .fn-card-art { transform: translate(-50%, -50%) scale(2.35); }
+
+.fn-shop-card.fn-card-bundle-3 .fn-card-art { top: 78%; transform: translate(-50%, -50%) scale(1.75); object-fit: contain; }
+.fn-shop-card.fn-card-bundle-3:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.80); }
+
+.fn-shop-card.fn-card-bundle-2 .fn-card-art,
+.fn-shop-card.fn-card-outfit-2 .fn-card-art { top: 75%; transform: translate(-50%, -50%) scale(1.40); object-fit: contain; }
+.fn-shop-card.fn-card-bundle-2:hover .fn-card-art,
+.fn-shop-card.fn-card-outfit-2:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.442); }
+
+.fn-shop-card.fn-card-bundle-1 .fn-card-art,
+.fn-shop-card.fn-card-outfit .fn-card-art { top: 55%; transform: translate(-50%, -50%) scale(1.0); object-fit: cover; }
+.fn-shop-card.fn-card-bundle-1:hover .fn-card-art,
+.fn-shop-card.fn-card-outfit:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.03); }
+
+.fn-shop-card.fn-card-pickaxe-2 .fn-card-art { top: 43.5%; transform: translate(-50%, -50%) scale(0.78); object-fit: contain; }
+.fn-shop-card.fn-card-pickaxe-2:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.81); }
+
+.fn-shop-card.fn-card-pickaxe .fn-card-art { top: 41%; transform: translate(-50%, -50%) scale(1.12); object-fit: contain; }
+.fn-shop-card.fn-card-pickaxe:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.16); }
+
+.fn-shop-card.fn-card-companion .fn-card-art { top: 38%; transform: translate(-50%, -50%) scale(0.96); object-fit: contain; }
+.fn-shop-card.fn-card-companion:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.0); }
+
+.fn-shop-card.fn-card-backbling .fn-card-art { top: 40%; transform: translate(-50%, -50%) scale(0.98); object-fit: contain; }
+.fn-shop-card.fn-card-backbling:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.02); }
+
+.fn-shop-card.fn-card-emote .fn-card-art { top: 41.5%; transform: translate(-50%, -50%) scale(0.92); object-fit: contain; }
+.fn-shop-card.fn-card-emote:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.95); }
+
+.fn-shop-card.fn-card-shoes .fn-card-art { top: 42%; transform: translate(-50%, -50%) scale(0.94); object-fit: contain; }
+.fn-shop-card.fn-card-shoes:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.97); }
+
+.fn-shop-card.fn-card-wrap .fn-card-art { top: 38%; transform: translate(-50%, -50%) scale(1.10); object-fit: contain; }
+.fn-shop-card.fn-card-wrap:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.14); }
+
+.fn-shop-card.fn-card-instrument .fn-card-art { top: 38%; transform: translate(-50%, -50%) scale(1.12); object-fit: contain; }
+.fn-shop-card.fn-card-instrument:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.16); }
+
+.fn-shop-card.fn-card-glider .fn-card-art { top: 42%; transform: translate(-50%, -50%) scale(1.02); object-fit: contain; }
+.fn-shop-card.fn-card-glider:hover .fn-card-art { transform: translate(-50%, -50%) scale(1.06); }
+
+.fn-shop-card.fn-card-item .fn-card-art { top: 40%; transform: translate(-50%, -50%) scale(0.95); object-fit: contain; }
+.fn-shop-card.fn-card-item:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.98); }
+
+.fn-shop-card.fn-card-car .fn-card-art { top: 50%; transform: translate(-50%, -50%) scale(0.90); object-fit: cover; }
+.fn-shop-card.fn-card-car:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.93); }
+
+.fn-shop-card.fn-card-wheel .fn-card-art { top: 40%; transform: translate(-50%, -50%) scale(0.85); object-fit: contain; }
+.fn-shop-card.fn-card-wheel:hover .fn-card-art { transform: translate(-50%, -50%) scale(0.90); }
+
+@media (max-width: 1020px) {
+  .fn-shop-card.fn-card-bundle-4 .fn-card-art {
+    top: 75%;
+    transform: translate(-50%, -50%) scale(1.4);
+  }
+  .fn-shop-card.fn-card-bundle-4:hover .fn-card-art {
+    transform: translate(-50%, -50%) scale(1.442);
+  }
+}
+
+/* Jam Tracks: Square Album Cover Art with Tilted Hover */
+.fn-shop-card.fn-card-jamtrack .fn-card-art {
+  left: 50%;
+  top: 36%;
+  width: 86%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border-radius: 8px;
+  outline: 2px solid rgba(255, 255, 255, 0.16);
+  outline-offset: -2px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  object-fit: cover;
+}
+.fn-shop-card.fn-card-jamtrack:hover .fn-card-art {
+  transform: translate(-50%, -53%) rotate(-2deg);
+}
+
+/* Card Foreground Vignette & Wide Geometric Typography (1:1 Image 2!) */
+.fn-card-content {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 85%;
+  border-radius: 12px;
+  overflow: hidden;
+  z-index: 3;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 14px 14px 12px 14px;
+}
+
+.fn-card-vignette {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 42%;
+  border-radius: 0 0 12px 12px;
+  background: linear-gradient(0deg, rgba(10, 12, 18, 0.94) 0%, rgba(10, 12, 18, 0.38) 65%, transparent 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.fn-card-text-wrap {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fn-discount-pill {
+  align-self: flex-start;
+  background: #ffffff;
+  color: #0b0d12;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 900;
+  font-size: 11px;
+  line-height: 1.1;
+  padding: 3px 8px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transform: skewX(-10deg);
+}
+
+.fn-pill-new {
+  background: #f5f02e;
+  color: #0b0d12;
+  box-shadow: 0 2px 10px rgba(245, 240, 46, 0.45);
+}
+
+.fn-pill-leaving {
+  background: #ef4444;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.5);
+}
+
+.fn-card-title {
+  color: #ffffff;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 15.5px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  padding-right: 26px;
+}
+
+.fn-card-price {
+  color: #ffffff;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 900;
+  font-size: 14.5px;
+  line-height: 1;
+  letter-spacing: 0.1px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+
+.fn-card-old-price {
+  color: rgba(255, 255, 255, 0.58);
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+  text-decoration: line-through;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+/* Hover Slide-Up Series/Category Footer Bar */
+.fn-card-tag-pill {
+  display: none;
+  align-self: center;
+  width: calc(100% + 28px);
+  margin: 7px -14px -12px -14px;
+  background: #ffffff;
+  color: #0b0d12;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  font-weight: 900;
+  font-size: 10.5px;
+  line-height: 1.2;
+  text-align: center;
+  padding: 5px 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  border-radius: 0 0 10px 10px;
+  z-index: 10;
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, 0.35);
+}
+.fn-shop-card:hover .fn-card-tag-pill {
+  display: block;
+}
+
+.fn-card-tag-pill.fn-series-pill-dc { background: #007af1; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-marvel { background: #ed1d24; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-starwars { background: #002244; color: #ffe81f; border-top: 1px solid rgba(255, 232, 31, 0.55); }
+.fn-card-tag-pill.fn-series-pill-icon { background: #2bc9ca; color: #001f2b; }
+.fn-card-tag-pill.fn-series-pill-gaming { background: #5328d6; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-lava { background: #ff4500; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-frozen { background: #5cb8ff; color: #001f3f; }
+.fn-card-tag-pill.fn-series-pill-shadow { background: #33333d; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-dark { background: #6a0dad; color: #ffffff; }
+.fn-card-tag-pill.fn-series-pill-slurp { background: #00e5b7; color: #00332a; }
+
+.fn-card-plus {
+  position: absolute;
+  right: 11px;
+  bottom: 11px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.92);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.75));
+  transition: transform 0.18s ease, color 0.18s ease;
+  z-index: 5;
+  pointer-events: none;
+}
+.fn-shop-card:hover .fn-card-plus {
+  color: #ffffff;
+  transform: scale(1.18);
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.9));
+}
+
+.fn-card-badges {
+  position: absolute;
+  top: calc(15% + 9px);
+  left: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.fn-card-style-dots {
+  position: absolute;
+  top: calc(15% + 10px);
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.fn-card-badge-owned {
+  background: #27ae60;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
+  letter-spacing: 0.4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+.fn-shop-card.is-owned {
+  opacity: 0.72;
+}
+.fn-shop-card.is-owned:hover {
+  opacity: 0.92;
+}
+
+/* Subtle edge fade for overflowing Social status marquee (driven via Web Animations API) */
+.nexus-marquee-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 5px,
+    black calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 5px,
+    black calc(100% - 12px),
+    transparent 100%
+  );
+}

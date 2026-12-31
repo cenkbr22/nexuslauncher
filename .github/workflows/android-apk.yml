@@ -1,0 +1,217 @@
+name: Build Android APK (32-bit & 64-bit)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "src/**"
+      - "src-tauri/**"
+      - "public/**"
+      - "index.mobile.html"
+      - "vite.mobile.config.ts"
+      - "package.json"
+      - ".github/workflows/android-apk.yml"
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
+      CARGO_PROFILE_RELEASE_LTO: "true"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+      ANDROID_API_LEVEL: "35"
+      ANDROID_NDK_VERSION: "26.3.11579264"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build-tools, platform & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-${ANDROID_API_LEVEL}" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Setup Rust stable + Android 32-bit & 64-bit targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Rust cargo builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config
+
+      - name: Install npm dependencies
+        run: npm ci || npm install
+
+      - name: Build lightweight mobile frontend (no Three.js / 3D assets)
+        run: npm run build:mobile
+
+      - name: Initialize Tauri 2 Android project & generate app icons from NL logo
+        run: |
+          npx tauri android init --ci
+          npx tauri icon src-tauri/icons/icon.png
+
+      - name: Configure minSdk 24 (Android 7.0+) & 32-bit/64-bit split APKs
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          gradle_path = Path("src-tauri/gen/android/app/build.gradle.kts")
+          text = gradle_path.read_text(encoding="utf-8")
+
+          # Lower minSdk to 24 for older 32-bit phones
+          text = text.replace("minSdk = 24", "minSdk = 24")
+          import re
+          text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 24", text)
+
+          # Add ABI split config (arm64-v8a + armeabi-v7a + universal)
+          split_block = """
+          splits {
+              abi {
+                  isEnable = true
+                  reset()
+                  include("armeabi-v7a", "arm64-v8a")
+                  isUniversalApk = true
+              }
+          }
+          """
+          if "splits {" not in text:
+              anchor = "defaultConfig {"
+              idx = text.index(anchor)
+              text = text[:idx] + split_block + "\n" + text[idx:]
+
+          # Ensure signingConfigs reads rootProject.file("keystore.properties") for installable release APKs
+          if "import java.util.Properties" not in text:
+              text = "import java.io.FileInputStream\nimport java.util.Properties\n\n" + text
+
+          if 'signingConfigs' not in text:
+              signing_block = """
+          signingConfigs {
+              create("release") {
+                  val keystorePropertiesFile = rootProject.file("keystore.properties")
+                  if (keystorePropertiesFile.exists()) {
+                      val keystoreProperties = Properties().apply {
+                          load(FileInputStream(keystorePropertiesFile))
+                      }
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                  }
+              }
+          }
+          """
+              anchor = "buildTypes {"
+              idx = text.index(anchor)
+              text = text[:idx] + signing_block + "\n" + text[idx:]
+
+          if 'signingConfig = signingConfigs.getByName("release")' not in text:
+              text = re.sub(
+                  r'(getByName\("release"\)\s*\{)',
+                  r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                  text,
+                  count=1,
+              )
+
+          # Ensure INTERNET & ACCESS_NETWORK_STATE permissions in AndroidManifest.xml
+          manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+          for perm in [
+              '<uses-permission android:name="android.permission.INTERNET" />',
+              '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+          ]:
+              if perm not in manifest:
+                  manifest = manifest.replace("<application", perm + "\n    <application", 1)
+          manifest_path.write_text(manifest, encoding="utf-8")
+
+          gradle_path.write_text(text, encoding="utf-8")
+          print("Patched Gradle & AndroidManifest cleanly!")
+          PY
+
+      - name: Prepare signing keystore (uses GitHub Secrets if provided, else generates keystore)
+        run: |
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/nexus-release.jks"
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+            KEYSTORE_PASS="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
+            KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
+            KEY_PASS="${{ secrets.ANDROID_KEY_PASSWORD }}"
+          else
+            KEYSTORE_PASS="nexusmobile123"
+            KEY_ALIAS="nexus"
+            KEY_PASS="nexusmobile123"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$KEYSTORE_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Nexus Launcher,O=Nexus,C=TR"
+          fi
+          cat <<EOF > src-tauri/gen/android/keystore.properties
+          storeFile=$KEYSTORE_PATH
+          storePassword=$KEYSTORE_PASS
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASS
+          EOF
+
+      - name: Build release APKs (64-bit arm64-v8a + 32-bit armeabi-v7a)
+        run: |
+          npx tauri android build --apk --ci --config src-tauri/tauri.android.conf.json --target armv7 aarch64
+
+      - name: Collect & verify signed APK artifacts
+        run: |
+          mkdir -p android_out
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -exec ls -lh {} \;
+          cp src-tauri/gen/android/app/build/outputs/apk/*/*release*.apk android_out/ 2>/dev/null || \
+          cp src-tauri/gen/android/app/build/outputs/apk/**/*.apk android_out/
+          for apk in android_out/*.apk; do
+            echo "Checking signature: $apk"
+            if ! "$APKSIGNER" verify "$apk"; then
+              echo "APK is unsigned, signing with keystore..."
+              "$APKSIGNER" sign \
+                --ks "$GITHUB_WORKSPACE/nexus-release.jks" \
+                --ks-pass pass:"${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'nexusmobile123' }}" \
+                --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS || 'nexus' }}" \
+                --key-pass pass:"${{ secrets.ANDROID_KEY_PASSWORD || 'nexusmobile123' }}" \
+                "$apk"
+            fi
+          done
+          ls -lh android_out/
+
+      - name: Upload Android APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexusLauncher-Android-APKs
+          path: android_out/*.apk
+          retention-days: 30
