@@ -31,8 +31,21 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
+/**
+ * Lightweight notification & background mining controller for Nexus Launcher Mobile.
+ *
+ * - In normal usage (idle / listening for Social DMs, free games, server alerts):
+ *   NO ForegroundService runs and NO persistent notification is shown. An in-process
+ *   silent IPC watcher reads events from Rust and posts native notifications only when
+ *   an actual message, claimed Twitch drop, or alert arrives.
+ * - ONLY while Twitch Drops mining is actively running:
+ *   Starts this ForegroundService on-demand with a PARTIAL_WAKE_LOCK and live progress
+ *   bar so Android does not freeze mining when the screen is locked. The moment mining
+ *   stops, the service & notification are removed immediately.
+ */
 class NexusBgService : Service() {
 
     companion object {
@@ -41,9 +54,10 @@ class NexusBgService : Service() {
         const val CHANNEL_ALERTS = "nexus_alerts"
 
         const val NOTIF_ID_FG = 1001
-        const val ACTION_START = "com.nexus.launcher.ACTION_START_BG"
+        const val NOTIF_ACCENT_COLOR = 0xFF38BDF8.toInt()
+
+        const val ACTION_START_DROPS = "com.nexus.launcher.ACTION_START_DROPS"
         const val ACTION_STOP_DROPS = "com.nexus.launcher.ACTION_STOP_DROPS"
-        const val ACTION_REQUEST_BATTERY = "com.nexus.launcher.ACTION_REQUEST_BATTERY"
 
         const val KEY_REPLY_TEXT = "key_reply_text"
 
@@ -51,6 +65,26 @@ class NexusBgService : Service() {
         private val avatarCache = ConcurrentHashMap<String, Bitmap>()
         val dmHistory = ConcurrentHashMap<String, MutableList<DmLine>>()
         private var alertSeq = 3000
+
+        private val watcherStarted = AtomicBoolean(false)
+
+        @Volatile
+        private var serviceRunning = false
+
+        @Volatile
+        private var dropsActive = false
+
+        @Volatile
+        private var latestDropTitle = "Twitch Drops çalışıyor"
+
+        @Volatile
+        private var latestDropBody = "İzleniyor..."
+
+        @Volatile
+        private var latestDropPercent = 0
+
+        @Volatile
+        private var latestDropIndeterminate = true
 
         data class DmLine(
             val sender: String,
@@ -75,15 +109,6 @@ class NexusBgService : Service() {
             return dirs.distinctBy { it.absolutePath }
         }
 
-        fun ipcDir(ctx: Context): File {
-            val candidates = candidateIpcDirs(ctx)
-            val matched = candidates.firstOrNull { File(it, "ipc_ready").exists() }
-                ?: candidates.firstOrNull { File(it, "events.jsonl").exists() }
-                ?: candidates.first()
-            if (!matched.exists()) matched.mkdirs()
-            return matched
-        }
-
         fun appendCommand(ctx: Context, obj: JSONObject) {
             val line = obj.toString() + "\n"
             val candidates = candidateIpcDirs(ctx)
@@ -98,14 +123,106 @@ class NexusBgService : Service() {
             }
         }
 
-        fun startSafely(ctx: Context) {
-            try {
-                val intent = Intent(ctx, NexusBgService::class.java).apply {
-                    action = ACTION_START
+        fun ensureChannels(ctx: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_DROPS,
+                    "Twitch Drops İlerlemesi",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Yalnızca Twitch Drops kasma aktifken görünen canlı ilerleme"
+                    setShowBadge(false)
                 }
-                ContextCompat.startForegroundService(ctx, intent)
-            } catch (_: Throwable) {
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_MESSAGES,
+                    "Sosyal Mesajlar",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Epic / Fortnite arkadaş mesajları ve hızlı yanıt"
+                    enableVibration(true)
+                }
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ALERTS,
+                    "Oyun & Ödül Bildirimleri",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "Alınan droplar, ücretsiz oyunlar ve sunucu bildirimleri"
+                }
+            )
+        }
+
+        /**
+         * Starts the silent in-process IPC watcher (NO ForegroundService, NO persistent
+         * notification). Notifications appear strictly on real events (DM, drop, alert).
+         */
+        fun startSilentWatcher(ctx: Context) {
+            val appCtx = ctx.applicationContext
+            ensureChannels(appCtx)
+            if (!watcherStarted.compareAndSet(false, true)) return
+
+            Thread({
+                val offsets = HashMap<String, Long>()
+                while (true) {
+                    try {
+                        for (dir in candidateIpcDirs(appCtx)) {
+                            val eventsFile = File(dir, "events.jsonl")
+                            if (!eventsFile.exists()) continue
+                            val key = eventsFile.absolutePath
+                            var offset = offsets[key] ?: 0L
+                            val len = eventsFile.length()
+                            if (len < offset) offset = 0L // file rotated/truncated
+                            if (len > offset) {
+                                eventsFile.inputStream().use { ins ->
+                                    if (offset > 0) ins.skip(offset)
+                                    val data = ins.readBytes()
+                                    offset += data.size
+                                    offsets[key] = offset
+                                    val text = String(data, Charsets.UTF_8)
+                                    for (rawLine in text.lineSequence()) {
+                                        val line = rawLine.trim()
+                                        if (line.isEmpty()) continue
+                                        handleEventLine(appCtx, line)
+                                    }
+                                }
+                            } else if (!offsets.containsKey(key)) {
+                                offsets[key] = len
+                            }
+                        }
+                        Thread.sleep(550L)
+                    } catch (_: InterruptedException) {
+                        break
+                    } catch (_: Throwable) {
+                        try {
+                            Thread.sleep(1000L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
+            }, "nexus-ipc-watcher").apply {
+                isDaemon = true
+                start()
             }
+        }
+
+        private fun openAppIntent(ctx: Context, tab: String): PendingIntent {
+            val intent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+                ?: Intent(ctx, MainActivity::class.java)
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            intent.putExtra("open_tab", tab)
+            return PendingIntent.getActivity(
+                ctx,
+                tab.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         }
 
         fun openBatteryOptimizationSettings(ctx: Context) {
@@ -173,6 +290,38 @@ class NexusBgService : Service() {
             }
         }
 
+        fun buildDropProgressNotification(
+            ctx: Context,
+            title: String,
+            body: String,
+            percent: Int,
+            indeterminate: Boolean,
+        ): Notification {
+            val stopIntent = Intent(ctx, NexusBgService::class.java).apply {
+                action = ACTION_STOP_DROPS
+            }
+            val stopPi = PendingIntent.getService(
+                ctx,
+                901,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            return NotificationCompat.Builder(ctx, CHANNEL_DROPS)
+                .setSmallIcon(R.drawable.ic_stat_nexus)
+                .setColor(NOTIF_ACCENT_COLOR)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setProgress(100, percent.coerceIn(0, 100), indeterminate)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(openAppIntent(ctx, "drops"))
+                .addAction(android.R.drawable.ic_media_pause, "Durdur", stopPi)
+                .build()
+        }
+
         fun postMessagingNotification(
             ctx: Context,
             accountId: String,
@@ -182,6 +331,7 @@ class NexusBgService : Service() {
             avatar: Bitmap?,
             lines: List<DmLine>,
         ) {
+            ensureChannels(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val notifId = notificationIdForConv(convId)
 
@@ -203,17 +353,7 @@ class NexusBgService : Service() {
                 style.addMessage(l.text, l.ts, p)
             }
 
-            // Tap opens MainActivity
-            val launchIntent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
-                ?: Intent(ctx, MainActivity::class.java)
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            launchIntent.putExtra("open_tab", "social")
-            val contentPi = PendingIntent.getActivity(
-                ctx,
-                notifId,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            val contentPi = openAppIntent(ctx, "social")
 
             // Instagram-style inline quick reply (RemoteInput)
             val remoteInput = RemoteInput.Builder(KEY_REPLY_TEXT)
@@ -241,7 +381,8 @@ class NexusBgService : Service() {
                 .build()
 
             val builder = NotificationCompat.Builder(ctx, CHANNEL_MESSAGES)
-                .setSmallIcon(ctx.applicationInfo.icon)
+                .setSmallIcon(R.drawable.ic_stat_nexus)
+                .setColor(NOTIF_ACCENT_COLOR)
                 .setContentTitle(senderName)
                 .setContentText(lines.lastOrNull()?.text ?: "")
                 .setStyle(style)
@@ -257,57 +398,206 @@ class NexusBgService : Service() {
 
             nm.notify(notifId, builder.build())
         }
-    }
 
-    @Volatile
-    private var running = false
-    private var workerThread: Thread? = null
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var dropsActive = false
-
-    override fun onCreate() {
-        super.onCreate()
-        ensureChannels()
-        val notif = buildIdleNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID_FG, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID_FG, notif)
+        private fun postAlertNotification(
+            ctx: Context,
+            title: String,
+            body: String,
+            tab: String,
+            imageUrl: String?,
+        ) {
+            try {
+                ensureChannels(ctx)
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val bmp = fetchCircleBitmap(imageUrl)
+                val b = NotificationCompat.Builder(ctx, CHANNEL_ALERTS)
+                    .setSmallIcon(R.drawable.ic_stat_nexus)
+                    .setColor(NOTIF_ACCENT_COLOR)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(openAppIntent(ctx, tab))
+                if (bmp != null) b.setLargeIcon(bmp)
+                nm.notify(alertSeq++, b.build())
+                if (alertSeq > 3500) alertSeq = 3000
+            } catch (_: Throwable) {
+            }
         }
-        acquireWakeLock()
-        startWorker()
+
+        private fun handleEventLine(ctx: Context, line: String) {
+            val obj = try {
+                JSONObject(line)
+            } catch (_: Throwable) {
+                return
+            }
+            when (obj.optString("type")) {
+                "drop_progress" -> {
+                    val active = obj.optBoolean("active", false)
+                    val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (!active) {
+                        dropsActive = false
+                        try {
+                            ctx.stopService(Intent(ctx, NexusBgService::class.java))
+                        } catch (_: Throwable) {
+                        }
+                        try {
+                            nm.cancel(NOTIF_ID_FG)
+                        } catch (_: Throwable) {
+                        }
+                        return
+                    }
+                    dropsActive = true
+                    latestDropTitle = obj.optString("title", "Twitch Drops çalışıyor")
+                    latestDropBody = obj.optString("body", "İzleniyor...")
+                    latestDropPercent = obj.optInt("percent", 0)
+                    latestDropIndeterminate = obj.optBoolean("indeterminate", false)
+
+                    if (!serviceRunning) {
+                        try {
+                            val intent = Intent(ctx, NexusBgService::class.java).apply {
+                                action = ACTION_START_DROPS
+                            }
+                            ContextCompat.startForegroundService(ctx, intent)
+                        } catch (_: Throwable) {
+                        }
+                    } else {
+                        try {
+                            nm.notify(
+                                NOTIF_ID_FG,
+                                buildDropProgressNotification(
+                                    ctx,
+                                    latestDropTitle,
+                                    latestDropBody,
+                                    latestDropPercent,
+                                    latestDropIndeterminate,
+                                ),
+                            )
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                "dm" -> {
+                    val accountId = obj.optString("account_id")
+                    val convId = obj.optString("conversation_id")
+                    val toAccountId = obj.optString("to_account_id")
+                    val senderName = obj.optString("sender_name", "Yeni Mesaj")
+                    val text = obj.optString("text", "")
+                    val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() }
+                    if (convId.isBlank() || text.isBlank()) return
+
+                    val avatar = fetchCircleBitmap(avatarUrl)
+                    val list = dmHistory.getOrPut(convId) {
+                        Collections.synchronizedList(mutableListOf())
+                    }
+                    list.add(
+                        DmLine(
+                            sender = senderName,
+                            text = text,
+                            ts = System.currentTimeMillis(),
+                            isSelf = false,
+                            avatar = avatar,
+                        )
+                    )
+                    while (list.size > 6) list.removeAt(0)
+                    postMessagingNotification(
+                        ctx = ctx,
+                        accountId = accountId,
+                        convId = convId,
+                        toAccountId = toAccountId,
+                        senderName = senderName,
+                        avatar = avatar,
+                        lines = list.toList(),
+                    )
+                }
+                "alert" -> {
+                    val title = obj.optString("title", "Nexus Launcher")
+                    val body = obj.optString("body", "")
+                    val tab = obj.optString("tab", "home")
+                    val imageUrl = obj.optString("image_url").takeIf { it.isNotBlank() }
+                    if (body.isNotBlank()) {
+                        postAlertNotification(ctx, title, body, tab, imageUrl)
+                    }
+                }
+                "open_battery" -> {
+                    openBatteryOptimizationSettings(ctx)
+                }
+            }
+        }
     }
+
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureChannels(this)
         when (intent?.action) {
             ACTION_STOP_DROPS -> {
-                appendCommand(this, JSONObject().put("type", "stop_drops"))
                 dropsActive = false
-                updateFgNotification(buildIdleNotification())
+                appendCommand(this, JSONObject().put("type", "stop_drops"))
+                stopForegroundCleanly()
+                return START_NOT_STICKY
             }
-            ACTION_REQUEST_BATTERY -> {
-                openBatteryOptimizationSettings(this)
+            ACTION_START_DROPS -> {
+                val notif = buildDropProgressNotification(
+                    this,
+                    latestDropTitle,
+                    latestDropBody,
+                    latestDropPercent,
+                    latestDropIndeterminate,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID_FG, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIF_ID_FG, notif)
+                }
+                if (!dropsActive) {
+                    stopForegroundCleanly()
+                    return START_NOT_STICKY
+                }
+                serviceRunning = true
+                acquireWakeLock()
+                return START_NOT_STICKY
             }
             else -> {
-                ensureChannels()
-                acquireWakeLock()
-                startWorker()
+                stopForegroundCleanly()
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
     }
 
     override fun onDestroy() {
-        running = false
+        serviceRunning = false
+        releaseWakeLock()
         try {
-            workerThread?.interrupt()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID_FG)
         } catch (_: Throwable) {
         }
-        releaseWakeLock()
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun stopForegroundCleanly() {
+        serviceRunning = false
+        releaseWakeLock()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID_FG)
+        } catch (_: Throwable) {
+        }
+        stopSelf()
+    }
 
     private fun acquireWakeLock() {
         try {
@@ -315,10 +605,10 @@ class NexusBgService : Service() {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
-                "NexusLauncher:BgMiner",
+                "NexusLauncher:TwitchDropsMiner",
             ).apply {
                 setReferenceCounted(false)
-                acquire(12 * 60 * 60 * 1000L) // 12h renewable safety guard
+                acquire(12 * 60 * 60 * 1000L) // 12h safety guard while drops are actively mining
             }
         } catch (_: Throwable) {
         }
@@ -330,250 +620,5 @@ class NexusBgService : Service() {
         } catch (_: Throwable) {
         }
         wakeLock = null
-    }
-
-    private fun ensureChannels() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_DROPS,
-                "Twitch Drops İlerlemesi",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Arka planda çalışan Twitch Drops ilerleme çubuğu"
-                setShowBadge(false)
-            }
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_MESSAGES,
-                "Sosyal Mesajlar",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Epic / Fortnite arkadaş mesajları ve hızlı yanıt"
-                enableVibration(true)
-            }
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_ALERTS,
-                "Oyun & Ödül Bildirimleri",
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = "Alınan droplar, ücretsiz oyunlar ve mağaza bildirimleri"
-            }
-        )
-    }
-
-    private fun openAppIntent(tab: String): PendingIntent {
-        val intent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent(this, MainActivity::class.java)
-        intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        intent.putExtra("open_tab", tab)
-        return PendingIntent.getActivity(
-            this,
-            tab.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private fun buildIdleNotification(): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_DROPS)
-            .setSmallIcon(applicationInfo.icon)
-            .setContentTitle("Nexus Launcher arka planda aktif")
-            .setContentText("Sosyal mesajlar ve Twitch Drops izleniyor")
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(openAppIntent("home"))
-            .build()
-    }
-
-    private fun buildDropProgressNotification(
-        title: String,
-        body: String,
-        percent: Int,
-        indeterminate: Boolean,
-    ): Notification {
-        val stopIntent = Intent(this, NexusBgService::class.java).apply {
-            action = ACTION_STOP_DROPS
-        }
-        val stopPi = PendingIntent.getService(
-            this,
-            901,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, CHANNEL_DROPS)
-            .setSmallIcon(applicationInfo.icon)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setProgress(100, percent.coerceIn(0, 100), indeterminate)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(openAppIntent("drops"))
-            .addAction(android.R.drawable.ic_media_pause, "Durdur", stopPi)
-            .build()
-    }
-
-    private fun updateFgNotification(n: Notification) {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID_FG, n)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun postAlertNotification(title: String, body: String, tab: String, imageUrl: String?) {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val bmp = fetchCircleBitmap(imageUrl)
-            val b = NotificationCompat.Builder(this, CHANNEL_ALERTS)
-                .setSmallIcon(applicationInfo.icon)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .setContentIntent(openAppIntent(tab))
-            if (bmp != null) b.setLargeIcon(bmp)
-            nm.notify(alertSeq++, b.build())
-            if (alertSeq > 3500) alertSeq = 3000
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun startWorker() {
-        if (running) return
-        running = true
-        workerThread = Thread({
-            val offsets = HashMap<String, Long>()
-            var lastWakeRefresh = System.currentTimeMillis()
-
-            while (running) {
-                try {
-                    // Refresh WakeLock every 6h if service stays alive continuously
-                    if (System.currentTimeMillis() - lastWakeRefresh > 6 * 3600 * 1000L) {
-                        acquireWakeLock()
-                        lastWakeRefresh = System.currentTimeMillis()
-                    }
-
-                    for (dir in candidateIpcDirs(this)) {
-                        val eventsFile = File(dir, "events.jsonl")
-                        if (!eventsFile.exists()) continue
-                        val key = eventsFile.absolutePath
-                        var offset = offsets[key] ?: 0L
-                        val len = eventsFile.length()
-                        if (len < offset) offset = 0L // file rotated/truncated
-                        if (len > offset) {
-                            eventsFile.inputStream().use { ins ->
-                                if (offset > 0) ins.skip(offset)
-                                val data = ins.readBytes()
-                                offset += data.size
-                                offsets[key] = offset
-                                val text = String(data, Charsets.UTF_8)
-                                for (rawLine in text.lineSequence()) {
-                                    val line = rawLine.trim()
-                                    if (line.isEmpty()) continue
-                                    handleEventLine(line)
-                                }
-                            }
-                        } else if (!offsets.containsKey(key)) {
-                            offsets[key] = len
-                        }
-                    }
-                    Thread.sleep(550L)
-                } catch (_: InterruptedException) {
-                    break
-                } catch (_: Throwable) {
-                    try {
-                        Thread.sleep(1000L)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                }
-            }
-        }, "nexus-ipc-worker").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun handleEventLine(line: String) {
-        val obj = try {
-            JSONObject(line)
-        } catch (_: Throwable) {
-            return
-        }
-        when (obj.optString("type")) {
-            "drop_progress" -> {
-                val active = obj.optBoolean("active", false)
-                if (!active) {
-                    if (dropsActive) {
-                        dropsActive = false
-                        updateFgNotification(buildIdleNotification())
-                    }
-                    return
-                }
-                dropsActive = true
-                val title = obj.optString("title", "Twitch Drops çalışıyor")
-                val body = obj.optString("body", "İzleniyor...")
-                val pct = obj.optInt("percent", 0)
-                val indeterminate = obj.optBoolean("indeterminate", false)
-                updateFgNotification(buildDropProgressNotification(title, body, pct, indeterminate))
-            }
-            "dm" -> {
-                val accountId = obj.optString("account_id")
-                val convId = obj.optString("conversation_id")
-                val toAccountId = obj.optString("to_account_id")
-                val senderName = obj.optString("sender_name", "Yeni Mesaj")
-                val text = obj.optString("text", "")
-                val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() }
-                if (convId.isBlank() || text.isBlank()) return
-
-                val avatar = fetchCircleBitmap(avatarUrl)
-                val list = dmHistory.getOrPut(convId) {
-                    Collections.synchronizedList(mutableListOf())
-                }
-                list.add(
-                    DmLine(
-                        sender = senderName,
-                        text = text,
-                        ts = System.currentTimeMillis(),
-                        isSelf = false,
-                        avatar = avatar,
-                    )
-                )
-                while (list.size > 6) list.removeAt(0)
-                postMessagingNotification(
-                    ctx = this,
-                    accountId = accountId,
-                    convId = convId,
-                    toAccountId = toAccountId,
-                    senderName = senderName,
-                    avatar = avatar,
-                    lines = list.toList(),
-                )
-            }
-            "alert" -> {
-                val title = obj.optString("title", "Nexus Launcher")
-                val body = obj.optString("body", "")
-                val tab = obj.optString("tab", "home")
-                val imageUrl = obj.optString("image_url").takeIf { it.isNotBlank() }
-                if (body.isNotBlank()) {
-                    postAlertNotification(title, body, tab, imageUrl)
-                }
-            }
-            "open_battery" -> {
-                openBatteryOptimizationSettings(this)
-            }
-        }
     }
 }

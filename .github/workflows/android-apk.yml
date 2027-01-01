@@ -141,6 +141,20 @@ jobs:
               rd_out.paste(sq, (0, 0), cm)
               rd_out.save(d / "ic_launcher_round.png")
 
+          # Monochrome transparent white NL small notification icon (24dp base across all densities)
+          notif_src = Image.open("src-tauri/icons/android_notif_icon.png").convert("RGBA")
+          notif_sizes = {
+              "drawable-mdpi": 24,
+              "drawable-hdpi": 36,
+              "drawable-xhdpi": 48,
+              "drawable-xxhdpi": 72,
+              "drawable-xxxhdpi": 96,
+          }
+          for folder, sz in notif_sizes.items():
+              d = res_dir / folder
+              d.mkdir(parents=True, exist_ok=True)
+              notif_src.resize((sz, sz), Image.Resampling.LANCZOS).save(d / "ic_stat_nexus.png")
+
           # Adaptive icon XML pointing directly to our clean background + NL foreground layers
           anydpi = res_dir / "mipmap-anydpi-v26"
           anydpi.mkdir(parents=True, exist_ok=True)
@@ -244,7 +258,7 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   requestNotificationPermissionIfNeeded()
-                  NexusBgService.startSafely(this)
+                  NexusBgService.startSilentWatcher(applicationContext)
                   handleOpenTabIntent(intent)
               }
 
