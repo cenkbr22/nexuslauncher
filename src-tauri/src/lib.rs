@@ -275,6 +275,26 @@ fn run_mobile() {
             tauri::async_runtime::spawn(async move {
                 twitch_mgr.startup_resume_all().await;
             });
+            // Auto-start Epic Connect realtime chat & DM notification socket natively at boot
+            let handle_social = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = handle_social.state::<AppState>();
+                if let Ok((_tid, acc)) = st.checkout_account(None).await {
+                    {
+                        let s = st.settings.lock();
+                        st.social_chat.set_presence_label(
+                            s.epic_presence_custom_enabled,
+                            &s.epic_presence_custom_text,
+                        );
+                    }
+                    st.social_chat.start_realtime(
+                        handle_social.clone(),
+                        st.http.clone(),
+                        st.console.clone(),
+                        acc,
+                    );
+                }
+            });
             Ok(())
         })
         .invoke_handler(nexus_invoke_handler!())
@@ -515,6 +535,26 @@ pub fn run_with_options(start_minimized: bool) {
             let twitch_mgr = app.state::<AppState>().twitch_drops.clone();
             tauri::async_runtime::spawn(async move {
                 twitch_mgr.startup_resume_all().await;
+            });
+            // Auto-start Epic Connect realtime chat & DM notification socket natively at boot
+            let handle_social = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = handle_social.state::<AppState>();
+                if let Ok((_tid, acc)) = st.checkout_account(None).await {
+                    {
+                        let s = st.settings.lock();
+                        st.social_chat.set_presence_label(
+                            s.epic_presence_custom_enabled,
+                            &s.epic_presence_custom_text,
+                        );
+                    }
+                    st.social_chat.start_realtime(
+                        handle_social.clone(),
+                        st.http.clone(),
+                        st.console.clone(),
+                        acc,
+                    );
+                }
             });
             Ok(())
         })

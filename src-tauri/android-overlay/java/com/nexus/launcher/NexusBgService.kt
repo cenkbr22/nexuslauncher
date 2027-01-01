@@ -61,10 +61,17 @@ class NexusBgService : Service() {
 
         const val KEY_REPLY_TEXT = "key_reply_text"
 
-        // In-memory avatar cache (capped cleanly) + per-conversation message history
+        // In-memory avatar cache (capped cleanly) + per-conversation message history & avatars
         private val avatarCache = ConcurrentHashMap<String, Bitmap>()
         val dmHistory = ConcurrentHashMap<String, MutableList<DmLine>>()
+        val convMeta = ConcurrentHashMap<String, ConvMeta>()
         private var alertSeq = 3000
+
+        data class ConvMeta(
+            val selfName: String,
+            val selfAvatar: Bitmap?,
+            val friendAvatar: Bitmap?,
+        )
 
         private val watcherStarted = AtomicBoolean(false)
 
@@ -328,24 +335,41 @@ class NexusBgService : Service() {
             convId: String,
             toAccountId: String,
             senderName: String,
-            avatar: Bitmap?,
+            friendAvatar: Bitmap?,
+            selfName: String,
+            selfAvatar: Bitmap?,
             lines: List<DmLine>,
         ) {
             ensureChannels(ctx)
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val notifId = notificationIdForConv(convId)
 
-            val selfPerson = Person.Builder().setName("Sen").build()
+            val selfLabel = selfName.ifBlank { "Sen" }
+            val selfPerson = Person.Builder()
+                .setKey("self:$accountId")
+                .setName(selfLabel)
+                .apply {
+                    if (selfAvatar != null) {
+                        setIcon(IconCompat.createWithBitmap(selfAvatar))
+                    }
+                }
+                .build()
+
             val style = NotificationCompat.MessagingStyle(selfPerson)
+                .setConversationTitle(senderName)
+                .setGroupConversation(false)
+
             for (l in lines.takeLast(6)) {
                 val p = if (l.isSelf) {
                     selfPerson
                 } else {
+                    val peerBmp = l.avatar ?: friendAvatar
                     Person.Builder()
+                        .setKey("peer:$toAccountId")
                         .setName(l.sender)
                         .apply {
-                            if (l.avatar != null) {
-                                setIcon(IconCompat.createWithBitmap(l.avatar))
+                            if (peerBmp != null) {
+                                setIcon(IconCompat.createWithBitmap(peerBmp))
                             }
                         }
                         .build()
@@ -365,6 +389,7 @@ class NexusBgService : Service() {
                 putExtra("conversation_id", convId)
                 putExtra("to_account_id", toAccountId)
                 putExtra("sender_name", senderName)
+                putExtra("self_name", selfLabel)
             }
             val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -380,20 +405,29 @@ class NexusBgService : Service() {
                 .setAllowGeneratedReplies(true)
                 .build()
 
+            val lastLine = lines.lastOrNull()
+            val isSelfReply = lastLine?.isSelf == true
+            val headerLargeIcon = if (isSelfReply) {
+                selfAvatar ?: friendAvatar
+            } else {
+                friendAvatar
+            }
+
             val builder = NotificationCompat.Builder(ctx, CHANNEL_MESSAGES)
                 .setSmallIcon(R.drawable.ic_stat_nexus)
                 .setColor(NOTIF_ACCENT_COLOR)
                 .setContentTitle(senderName)
-                .setContentText(lines.lastOrNull()?.text ?: "")
+                .setContentText(lastLine?.text ?: "")
                 .setStyle(style)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(isSelfReply)
                 .setContentIntent(contentPi)
                 .addAction(replyAction)
 
-            if (avatar != null) {
-                builder.setLargeIcon(avatar)
+            if (headerLargeIcon != null) {
+                builder.setLargeIcon(headerLargeIcon)
             }
 
             nm.notify(notifId, builder.build())
@@ -485,9 +519,18 @@ class NexusBgService : Service() {
                     val senderName = obj.optString("sender_name", "Yeni Mesaj")
                     val text = obj.optString("text", "")
                     val avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() }
+                    val selfName = obj.optString("self_name").ifBlank { "Sen" }
+                    val selfAvatarUrl = obj.optString("self_avatar_url").takeIf { it.isNotBlank() }
                     if (convId.isBlank() || text.isBlank()) return
 
-                    val avatar = fetchCircleBitmap(avatarUrl)
+                    val friendAvatar = fetchCircleBitmap(avatarUrl)
+                    val selfAvatar = fetchCircleBitmap(selfAvatarUrl) ?: convMeta[convId]?.selfAvatar
+                    convMeta[convId] = ConvMeta(
+                        selfName = selfName,
+                        selfAvatar = selfAvatar,
+                        friendAvatar = friendAvatar ?: convMeta[convId]?.friendAvatar,
+                    )
+
                     val list = dmHistory.getOrPut(convId) {
                         Collections.synchronizedList(mutableListOf())
                     }
@@ -497,7 +540,7 @@ class NexusBgService : Service() {
                             text = text,
                             ts = System.currentTimeMillis(),
                             isSelf = false,
-                            avatar = avatar,
+                            avatar = friendAvatar,
                         )
                     )
                     while (list.size > 6) list.removeAt(0)
@@ -507,7 +550,9 @@ class NexusBgService : Service() {
                         convId = convId,
                         toAccountId = toAccountId,
                         senderName = senderName,
-                        avatar = avatar,
+                        friendAvatar = friendAvatar ?: convMeta[convId]?.friendAvatar,
+                        selfName = selfName,
+                        selfAvatar = selfAvatar,
                         lines = list.toList(),
                     )
                 }

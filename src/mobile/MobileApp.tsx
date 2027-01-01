@@ -325,8 +325,6 @@ export default function MobileApp() {
       void loadFreeGames(false);
       if (accs.length > 0) {
         void loadRewards();
-        // Auto-start real-time social chat & DM notification socket right away
-        void api.socialConnectStart().catch(() => {});
       }
     })();
 
@@ -366,6 +364,17 @@ export default function MobileApp() {
       unlistenDropClaimed?.();
     };
   }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus, notify]);
+
+  // Always keep realtime Epic Connect DM socket synced with the active account
+  // (on launch, after adding first account, and immediately after switching accounts)
+  const activeAccountId = activeAccount?.account_id ?? null;
+  useEffect(() => {
+    if (!activeAccountId) {
+      void api.socialConnectStop().catch(() => {});
+      return;
+    }
+    void api.socialConnectStart(activeAccountId).catch(() => {});
+  }, [activeAccountId]);
 
   useEffect(() => {
     if (activeTab === "library" && library.length === 0 && activeAccount) {

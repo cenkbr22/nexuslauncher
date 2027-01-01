@@ -9,7 +9,8 @@
 //! - Realtime Epic Connect STOMP WebSocket (`wss://connect.ol.epicgames.com/`) for live
 //!   incoming messages, read receipts, conversation updates, and friend presence updates.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1624,6 +1625,134 @@ async fn delete_launcher_presence(
     let _ = social_req_headers(http.delete(&url), token).send().await;
 }
 
+async fn hydrate_chat_and_check_new_dms(
+    app: &AppHandle,
+    http: &reqwest::Client,
+    token: &str,
+    account_id: &str,
+    seen_msg_ids: &Arc<Mutex<HashSet<String>>>,
+    seeded_once: &Arc<AtomicBool>,
+) {
+    // 1) Hit /summary just like official EGLv2 on startup so Epic's chat push router activates
+    let summary_url = format!("{CHAT_BASE}/users/{account_id}/summary");
+    let _ = social_req_headers(http.get(&summary_url), token).send().await;
+
+    // 2) Hit /conversations?includeLastMessage=true to warm chat routing & catch any missed DMs
+    let conv_url = format!(
+        "{CHAT_BASE}/users/{account_id}/conversations?includeLastMessage=true&sortBy=lastActivity&limit=15"
+    );
+    let Ok(resp) = social_req_headers(http.get(&conv_url), token).send().await else {
+        return;
+    };
+    if !resp.status().is_success() {
+        return;
+    }
+    let Ok(v) = resp.json::<Value>().await else {
+        return;
+    };
+    let arr = v
+        .get("conversations")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let is_initial_seed = !seeded_once.swap(true, Ordering::SeqCst);
+    let mut new_incoming: Vec<SocialMessage> = Vec::new();
+    {
+        let mut seen = seen_msg_ids.lock();
+        for c in &arr {
+            let Some(conv_id) = c.get("conversationId").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let unread = c.get("unreadCount").and_then(|x| x.as_u64()).unwrap_or(0);
+            let Some(m) = c
+                .get("lastMessage")
+                .and_then(|lm| parse_message_value(conv_id, lm))
+                .filter(|m| !m.is_system && !m.msg_id.is_empty())
+            else {
+                continue;
+            };
+            let inserted = seen.insert(m.msg_id.clone());
+            if !is_initial_seed
+                && inserted
+                && unread > 0
+                && m.sender_id != account_id
+                && !m.body.is_empty()
+            {
+                new_incoming.push(m);
+            }
+        }
+    }
+
+    for m in new_incoming {
+        dispatch_android_dm_notification(app, http, token, account_id, &m);
+        let _ = app.emit("social:new-message", m);
+    }
+}
+
+fn dispatch_android_dm_notification(
+    app: &AppHandle,
+    http: &reqwest::Client,
+    token: &str,
+    account_id: &str,
+    m: &SocialMessage,
+) {
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, http, token, account_id, m);
+    }
+    #[cfg(target_os = "android")]
+    if m.sender_id != account_id && !m.body.is_empty() {
+        let app_n = app.clone();
+        let http_n = http.clone();
+        let tok_n = token.to_string();
+        let acc_id_n = account_id.to_string();
+        let conv_n = m.conversation_id.clone();
+        let sender_n = m.sender_id.clone();
+        let text_n = m.body.clone();
+        tokio::spawn(async move {
+            use tauri::Manager;
+            let ids_name = vec![sender_n.clone()];
+            let names = bulk_fetch_display_names(&http_n, &tok_n, &ids_name).await;
+            let display = names
+                .get(&sender_n)
+                .cloned()
+                .unwrap_or_else(|| "Arkadaş".to_string());
+            let (friend_avatar, self_name, self_avatar) = {
+                let st = app_n.state::<crate::commands::AppState>();
+                if let Ok((tid, mut acc)) = st.checkout_account(Some(acc_id_n.clone())).await {
+                    let fallback_self_av = acc.avatar_url.clone();
+                    let s_name = acc.display_name.clone();
+                    let (f_av, s_av) =
+                        if let Ok(av_tok) = ensure_fresh_token_checked(&http_n, &mut acc).await {
+                            let av_ids = vec![sender_n.clone(), acc_id_n.clone()];
+                            let av_map = bulk_fetch_avatar_urls(&http_n, &av_tok, &av_ids).await;
+                            let f = av_map.get(&sender_n).cloned();
+                            let s = av_map.get(&acc_id_n).cloned().or(fallback_self_av);
+                            (f, s)
+                        } else {
+                            (None, fallback_self_av)
+                        };
+                    st.commit_account(tid, acc).await;
+                    (f_av, s_name, s_av)
+                } else {
+                    (None, "Sen".to_string(), None)
+                }
+            };
+            crate::android_notify::push_dm_notification(
+                &acc_id_n,
+                &conv_n,
+                &sender_n,
+                &display,
+                &text_n,
+                friend_avatar.as_deref(),
+                &self_name,
+                self_avatar.as_deref(),
+            );
+        });
+    }
+}
+
 async fn run_social_connect_loop(
     app: AppHandle,
     http: reqwest::Client,
@@ -1640,6 +1769,8 @@ async fn run_social_connect_loop(
 ) {
     let account_id = account.account_id.clone();
     let mut attempt: u32 = 0;
+    let seen_msg_ids: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let chat_seeded_once: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
     let emit_conn = |connected: bool, error: Option<String>| {
         let ev = SocialConnectionEvent {
@@ -1742,9 +1873,12 @@ async fn run_social_connect_loop(
         afk_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut presence_keepalive = tokio::time::interval(Duration::from_secs(15 * 60));
         presence_keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut chat_sync_tick = tokio::time::interval(Duration::from_secs(25));
+        chat_sync_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // Consume the immediate first ticks so initial publish runs explicitly on CONNECTED.
         afk_check.tick().await;
         presence_keepalive.tick().await;
+        chat_sync_tick.tick().await;
         let mut connect_session_id: Option<String> = None;
         let mut published_status: &'static str = "online";
         let mut stopped = false;
@@ -1811,6 +1945,29 @@ async fn run_social_connect_loop(
                         });
                     }
                 }
+                _ = chat_sync_tick.tick() => {
+                    // Android mobile fallback: catch any DM missed during brief mobile network switches
+                    #[cfg(target_os = "android")]
+                    {
+                        let app_cs = app.clone();
+                        let http_cs = http.clone();
+                        let tok_cs = token.clone();
+                        let aid_cs = account_id.clone();
+                        let seen_cs = seen_msg_ids.clone();
+                        let seeded_cs = chat_seeded_once.clone();
+                        tokio::spawn(async move {
+                            hydrate_chat_and_check_new_dms(
+                                &app_cs,
+                                &http_cs,
+                                &tok_cs,
+                                &aid_cs,
+                                &seen_cs,
+                                &seeded_cs,
+                            )
+                            .await;
+                        });
+                    }
+                }
                 msg_opt = ws_read.next() => {
                     let msg = match msg_opt {
                         Some(Ok(m)) => m,
@@ -1861,6 +2018,26 @@ async fn run_social_connect_loop(
                                     publish_launcher_presence(&http_pub, &tok_pub, &aid_pub, &sess_id, desired, label_pub.as_deref(), &console_pub).await;
                                 });
                             }
+
+                            // Warm Epic Chat session (/summary + /conversations) immediately on connect
+                            // so Epic's chat backend routes realtime NEW_MESSAGE events without needing to open Social tab
+                            let app_ch = app.clone();
+                            let http_ch = http.clone();
+                            let tok_ch = token.clone();
+                            let aid_ch = account_id.clone();
+                            let seen_ch = seen_msg_ids.clone();
+                            let seeded_ch = chat_seeded_once.clone();
+                            tokio::spawn(async move {
+                                hydrate_chat_and_check_new_dms(
+                                    &app_ch,
+                                    &http_ch,
+                                    &tok_ch,
+                                    &aid_ch,
+                                    &seen_ch,
+                                    &seeded_ch,
+                                )
+                                .await;
+                            });
 
                             // Hydrate full live friend presence snapshot immediately on connect
                             let http_bg = http.clone();
@@ -1923,49 +2100,19 @@ async fn run_social_connect_loop(
                                     if !conv_id.is_empty() {
                                         if let Some(m) = parse_message_value(conv_id, msg_val) {
                                             if !m.is_system {
-                                                #[cfg(target_os = "android")]
-                                                if m.sender_id != account_id && !m.body.is_empty() {
-                                                    let app_n = app.clone();
-                                                    let http_n = http.clone();
-                                                    let tok_n = token.clone();
-                                                    let acc_id_n = account_id.clone();
-                                                    let conv_n = m.conversation_id.clone();
-                                                    let sender_n = m.sender_id.clone();
-                                                    let text_n = m.body.clone();
-                                                    tokio::spawn(async move {
-                                                        use tauri::Manager;
-                                                        let ids = vec![sender_n.clone()];
-                                                        let names = bulk_fetch_display_names(&http_n, &tok_n, &ids).await;
-                                                        let display = names
-                                                            .get(&sender_n)
-                                                            .cloned()
-                                                            .unwrap_or_else(|| "Arkadaş".to_string());
-                                                        let avatar_url = {
-                                                            let st = app_n.state::<crate::commands::AppState>();
-                                                            if let Ok((tid, mut acc)) = st.checkout_account(Some(acc_id_n.clone())).await {
-                                                                let av = if let Ok(av_tok) = ensure_fresh_token_checked(&http_n, &mut acc).await {
-                                                                    bulk_fetch_avatar_urls(&http_n, &av_tok, &ids)
-                                                                        .await
-                                                                        .get(&sender_n)
-                                                                        .cloned()
-                                                                } else {
-                                                                    None
-                                                                };
-                                                                st.commit_account(tid, acc).await;
-                                                                av
-                                                            } else {
-                                                                None
-                                                            }
-                                                        };
-                                                        crate::android_notify::push_dm_notification(
-                                                            &acc_id_n,
-                                                            &conv_n,
-                                                            &sender_n,
-                                                            &display,
-                                                            &text_n,
-                                                            avatar_url.as_deref(),
-                                                        );
-                                                    });
+                                                let newly_seen = if m.msg_id.is_empty() {
+                                                    true
+                                                } else {
+                                                    seen_msg_ids.lock().insert(m.msg_id.clone())
+                                                };
+                                                if newly_seen {
+                                                    dispatch_android_dm_notification(
+                                                        &app,
+                                                        &http,
+                                                        &token,
+                                                        &account_id,
+                                                        &m,
+                                                    );
                                                 }
                                                 let _ = app.emit("social:new-message", m);
                                             }

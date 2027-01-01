@@ -80,6 +80,8 @@ mod imp {
         sender_name: &str,
         text: &str,
         avatar_url: Option<&str>,
+        self_name: &str,
+        self_avatar_url: Option<&str>,
     ) {
         append_event(json!({
             "type": "dm",
@@ -89,6 +91,8 @@ mod imp {
             "sender_name": sender_name,
             "text": text,
             "avatar_url": avatar_url.unwrap_or(""),
+            "self_name": self_name,
+            "self_avatar_url": self_avatar_url.unwrap_or(""),
         }));
     }
 
@@ -168,7 +172,7 @@ mod imp {
                             tauri::async_runtime::spawn(async move {
                                 let st = h.state::<crate::commands::AppState>();
                                 if let Ok((tid, mut acc)) = st.checkout_account(acc_id).await {
-                                    let _ = crate::epic::social::send_signed_message(
+                                    if let Ok(sent) = crate::epic::social::send_signed_message(
                                         &st.http,
                                         &st.social_chat,
                                         &mut acc,
@@ -176,7 +180,10 @@ mod imp {
                                         to_id.as_deref(),
                                         &text,
                                     )
-                                    .await;
+                                    .await
+                                    {
+                                        let _ = h.emit("social:new-message", sent.message);
+                                    }
                                     st.commit_account(tid, acc).await;
                                 }
                             });
@@ -222,6 +229,8 @@ pub fn push_dm_notification(
     _sender_name: &str,
     _text: &str,
     _avatar_url: Option<&str>,
+    _self_name: &str,
+    _self_avatar_url: Option<&str>,
 ) {
 }
 

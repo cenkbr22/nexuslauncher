@@ -25,8 +25,12 @@ class SocialReplyReceiver : BroadcastReceiver() {
         val convId = intent.getStringExtra("conversation_id").orEmpty()
         val toAccountId = intent.getStringExtra("to_account_id").orEmpty()
         val senderName = intent.getStringExtra("sender_name").orEmpty().ifBlank { "Mesaj" }
+        val meta = NexusBgService.convMeta[convId]
+        val selfName = intent.getStringExtra("self_name").orEmpty()
+            .ifBlank { meta?.selfName.orEmpty().ifBlank { "Sen" } }
+        val selfAvatar = meta?.selfAvatar
 
-        // Queue outgoing reply for the Rust runtime running inside NexusBgService
+        // Queue outgoing reply for the Rust runtime
         NexusBgService.appendCommand(
             context,
             JSONObject()
@@ -38,17 +42,18 @@ class SocialReplyReceiver : BroadcastReceiver() {
                 .put("ts", System.currentTimeMillis()),
         )
 
-        // Immediately reflect the sent reply in the MessagingStyle shade (Instagram-style UX)
+        // Immediately reflect the sent reply with the user's OWN avatar in the MessagingStyle shade
         val list = NexusBgService.dmHistory.getOrPut(convId) {
             Collections.synchronizedList(mutableListOf())
         }
-        val lastFriendAvatar = list.lastOrNull { !it.isSelf }?.avatar
+        val lastFriendAvatar = meta?.friendAvatar ?: list.lastOrNull { !it.isSelf }?.avatar
         list.add(
             NexusBgService.Companion.DmLine(
-                sender = "Sen",
+                sender = selfName,
                 text = replyText,
                 ts = System.currentTimeMillis(),
                 isSelf = true,
+                avatar = selfAvatar,
             )
         )
         while (list.size > 6) list.removeAt(0)
@@ -59,7 +64,9 @@ class SocialReplyReceiver : BroadcastReceiver() {
             convId = convId,
             toAccountId = toAccountId,
             senderName = senderName,
-            avatar = lastFriendAvatar,
+            friendAvatar = lastFriendAvatar,
+            selfName = selfName,
+            selfAvatar = selfAvatar,
             lines = list.toList(),
         )
     }
