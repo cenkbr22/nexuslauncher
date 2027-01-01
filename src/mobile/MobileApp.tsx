@@ -331,15 +331,24 @@ export default function MobileApp() {
     }
   }, []);
 
+  const libraryAccountIdRef = useRef<string | null>(null);
+  const libraryReqSeqRef = useRef(0);
   const loadLibrary = useCallback(async (accountId?: string, force = false) => {
+    const seq = ++libraryReqSeqRef.current;
     setLibraryLoading(true);
     try {
       const list = await api.getLibrary(accountId, force);
+      if (seq !== libraryReqSeqRef.current) return;
+      libraryAccountIdRef.current = accountId ?? null;
       setLibrary(list);
     } catch (e) {
-      notify("error", "Kütüphane alınamadı", errorMessage(e));
+      if (seq === libraryReqSeqRef.current) {
+        notify("error", "Kütüphane alınamadı", errorMessage(e));
+      }
     } finally {
-      setLibraryLoading(false);
+      if (seq === libraryReqSeqRef.current) {
+        setLibraryLoading(false);
+      }
     }
   }, [notify]);
 
@@ -767,21 +776,34 @@ export default function MobileApp() {
   }, [activeAccountId]);
 
   useEffect(() => {
+    if (libraryAccountIdRef.current && libraryAccountIdRef.current !== activeAccountId) {
+      libraryAccountIdRef.current = null;
+      setLibrary([]);
+    }
     if (activeTab === "library") {
-      if (library.length === 0 && activeAccount) {
-        void loadLibrary(activeAccount.account_id, false);
+      if (activeAccountId && libraryAccountIdRef.current !== activeAccountId) {
+        void loadLibrary(activeAccountId, false);
       }
       if (remotePc?.paired) {
         void loadRemotePcState(false);
       }
     }
-  }, [activeTab, activeAccount, library.length, loadLibrary, remotePc?.paired, loadRemotePcState]);
+  }, [activeTab, activeAccountId, loadLibrary, remotePc?.paired, loadRemotePcState]);
 
   const handleSwitchAccount = async (accountId: string) => {
     try {
       await api.switchAccount(accountId);
+      setFocusedAccountId(accountId);
+      libraryAccountIdRef.current = null;
+      setLibrary([]);
       await loadAccounts();
       setAccountPickerOpen(false);
+      if (activeTab === "library") {
+        void loadLibrary(accountId, false);
+      }
+      if (remotePc?.paired) {
+        void loadRemotePcState(false);
+      }
       notify("success", "Hesap değiştirildi");
     } catch (e) {
       notify("error", "Hesap değiştirilemedi", errorMessage(e));
