@@ -8,14 +8,11 @@ import {
   Clock,
   Gift,
   Info,
-  Layers,
   LayoutGrid,
   Loader2,
   Plus,
   RefreshCw,
   Settings,
-  Sparkles,
-  Tv,
   Users,
   Wallet,
   X,
@@ -113,6 +110,63 @@ function formatRewardAmount(amount: number, currency: string): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+/** Bespoke Nexus dark-obsidian emblems (unified solid-cut geometry, zero generic pastel boxes) */
+function DailyQuestEmblem({ className = "w-6 h-6" }: { className?: string }) {
+  // Fortnite V-Bucks / STW Daily Quest octagonal crest with crisp V cutout
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M8.1 2.2h7.8l5.9 5.9v7.8l-5.9 5.9H8.1l-5.9-5.9V8.1l5.9-5.9Zm-.85 5.1 3.72 9.95h2.06l3.72-9.95h-2.45L12 13.78 9.7 7.3H7.25Z"
+      />
+    </svg>
+  );
+}
+
+function StormAlertEmblem({ className = "w-6 h-6" }: { className?: string }) {
+  // STW Storm Shield hexagon with solid negative-space lightning cutout
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 1.8 20.8 6.9v10.2L12 22.2 3.2 17.1V6.9L12 1.8Zm1.65 3.65L7.1 13.1h4.25l-1.1 5.45 6.65-7.65h-4.25l1-5.45Z"
+      />
+    </svg>
+  );
+}
+
+function FortniteMarkEmblem({ className = "w-6 h-6" }: { className?: string }) {
+  // Authentic Fortnite heavy condensed 'F' mark (optically balanced to 24x24 grid)
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M5.4 2.5h12.2l-.92 5.1h-5.85v3.55h5.1l-.82 4.6h-4.28v5.55l-5.43.8V2.5Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function TwitchGlitchEmblem({ className = "w-6 h-6" }: { className?: string }) {
+  // Authentic Twitch Glitch mark
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M5.2 2.2 2.5 5v13.6h4.6V22l3.4-3.4h2.8l6.7-6.7V2.2H5.2Zm12.8 8.9-3 3h-3.3l-2.6 2.6v-2.6H5.8V4h12.2v7.1Z"
+      />
+      <rect x="13.8" y="6.6" width="1.75" height="4.4" rx="0.35" fill="currentColor" />
+      <rect x="9.6" y="6.6" width="1.75" height="4.4" rx="0.35" fill="currentColor" />
+    </svg>
+  );
 }
 
 export default function MobileApp() {
@@ -331,7 +385,7 @@ export default function MobileApp() {
       notify("error", "Önce bir Epic hesabı bağlayın");
       return;
     }
-    setClaimingId(fg.id);
+    setClaimingId(`${fg.id}:single`);
     try {
       const res = await api.claimFreeGameQuick({
         offerId: fg.id,
@@ -363,7 +417,7 @@ export default function MobileApp() {
 
   const handleClaimFreeAllMobile = async (fg: EpicFreeGame) => {
     if (fg.status !== "free_now" || accounts.length === 0) return;
-    setClaimingId(fg.id);
+    setClaimingId(`${fg.id}:all`);
     let claimed = 0;
     let owned = 0;
     let fallback = 0;
@@ -625,59 +679,81 @@ export default function MobileApp() {
               )}
             </section>
 
-            {/* Quick Shortcuts Grid */}
+            {/* Quick Shortcuts — Crafted Dark-Obsidian Bento Tiles (Native Nexus DNA) */}
             <section className="grid grid-cols-2 gap-2.5">
-              {[
-                {
-                  tab: "daily" as MobileTab,
-                  label: "Günlük Görevler",
-                  sub: "STW & V-Papel",
-                  icon: Layers,
-                  tint: "bg-[#38bdf8]/14 text-[#38bdf8] border-[#38bdf8]/25",
-                },
-                {
-                  tab: "stw" as MobileTab,
-                  label: "Harita Uyarıları",
-                  sub: "Günlük ödüller",
-                  icon: AlertTriangle,
-                  tint: "bg-[#f59e0b]/14 text-[#fbbf24] border-[#f59e0b]/25",
-                },
-                {
-                  tab: "fortnite" as MobileTab,
-                  label: "Fortnite Merkezi",
-                  sub: "İstatistik & Ban",
-                  icon: Sparkles,
-                  tint: "bg-[#818cf8]/14 text-[#a5b4fc] border-[#818cf8]/25",
-                },
-                {
-                  tab: "drops" as MobileTab,
-                  label: "Twitch Drops",
-                  sub: "Arka plan miner",
-                  icon: Tv,
-                  tint: "bg-[#9146ff]/16 text-[#c4b5fd] border-[#9146ff]/30",
-                },
-              ].map((item) => (
-                <button
-                  key={item.tab}
-                  type="button"
-                  onClick={() => openTab(item.tab)}
-                  className="rounded-[13px] bg-[#13151e] active:bg-[#1b1e2b] border border-white/[0.08] p-3 flex items-center gap-2.5 text-left transition-colors"
-                >
-                  <div
-                    className={`w-9 h-9 rounded-[10px] border flex items-center justify-center shrink-0 ${item.tint}`}
+              {(() => {
+                const activeWatchers = Object.values(dropsState.runtimes).filter(
+                  (rt) =>
+                    rt.state === "watching" ||
+                    rt.state === "starting" ||
+                    rt.state === "switching"
+                ).length;
+                return [
+                  {
+                    tab: "daily" as MobileTab,
+                    label: "Günlük Görevler",
+                    sub: "STW · V-Papel",
+                    emblem: <DailyQuestEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
+                    watermark: <DailyQuestEmblem className="w-16 h-16 text-white" />,
+                    live: false,
+                  },
+                  {
+                    tab: "stw" as MobileTab,
+                    label: "Harita Uyarıları",
+                    sub: "Canlı görev ödülleri",
+                    emblem: <StormAlertEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
+                    watermark: <StormAlertEmblem className="w-16 h-16 text-white" />,
+                    live: false,
+                  },
+                  {
+                    tab: "fortnite" as MobileTab,
+                    label: "Fortnite Merkezi",
+                    sub: "Profil · Ban · Durum",
+                    emblem: <FortniteMarkEmblem className="w-[22px] h-[22px] text-[#ffffff]" />,
+                    watermark: <FortniteMarkEmblem className="w-16 h-16 text-white" />,
+                    live: false,
+                  },
+                  {
+                    tab: "drops" as MobileTab,
+                    label: "Twitch Drops",
+                    sub: activeWatchers > 0 ? `${activeWatchers} hesap kasıyor` : "Arka plan madenci",
+                    emblem: <TwitchGlitchEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
+                    watermark: <TwitchGlitchEmblem className="w-16 h-16 text-white" />,
+                    live: activeWatchers > 0,
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.tab}
+                    type="button"
+                    onClick={() => openTab(item.tab)}
+                    className="group relative overflow-hidden rounded-[15px] bg-[linear-gradient(160deg,#181b25_0%,#11131a_100%)] active:bg-[linear-gradient(160deg,#1f2330_0%,#161923_100%)] border border-white/[0.085] p-3.5 text-left transition-all active:scale-[0.985] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_8px_20px_rgba(0,0,0,0.34)]"
                   >
-                    <item.icon className="w-4.5 h-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[12.5px] font-semibold text-[#f4f6fb] leading-tight truncate">
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.16] to-transparent" />
+                    <div className="pointer-events-none absolute -right-3 -bottom-3 opacity-[0.045] rotate-[-8deg]">
+                      {item.watermark}
+                    </div>
+                    <div className="relative flex items-start justify-between mb-3.5">
+                      <div className="shrink-0 opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]">
+                        {item.emblem}
+                      </div>
+                      {item.live ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#22c55e]/14 border border-[#22c55e]/30 text-[9.5px] font-semibold text-[#86efac]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e] animate-pulse" />
+                          Aktif
+                        </span>
+                      ) : (
+                        <ArrowUpRight className="w-3.5 h-3.5 text-white/25 group-active:text-white/65 transition-colors" />
+                      )}
+                    </div>
+                    <div className="relative text-[13px] font-semibold tracking-[-0.015em] text-[#f5f6fa] leading-tight truncate">
                       {item.label}
                     </div>
-                    <div className="text-[10.5px] text-[#7c8093] leading-tight mt-0.5 truncate">
+                    <div className="relative text-[10.5px] text-[#7b8096] leading-tight mt-1 truncate">
                       {item.sub}
                     </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ));
+              })()}
             </section>
 
             {/* Free Games */}
@@ -702,12 +778,15 @@ export default function MobileApp() {
                 <div className="space-y-2.5">
                   {freeGames.slice(0, 4).map((fg) => {
                     const isFree = fg.status === "free_now";
+                    const busySingle = claimingId === `${fg.id}:single`;
+                    const busyAll = claimingId === `${fg.id}:all`;
+                    const busyAny = busySingle || busyAll;
                     return (
                       <div
                         key={fg.id}
-                        className="rounded-[11px] bg-[#14151c] border border-white/[0.08] overflow-hidden flex"
+                        className="rounded-[13px] bg-[#13151d] border border-white/[0.08] overflow-hidden flex shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
                       >
-                        <div className="w-28 shrink-0 bg-[#1e1e26] relative">
+                        <div className="w-28 shrink-0 bg-[#1a1c25] relative">
                           {fg.image_url ? (
                             <img
                               src={toCachedImageUrl(fg.image_url)}
@@ -735,32 +814,51 @@ export default function MobileApp() {
                               {fg.title}
                             </div>
                             {fg.original_price && (
-                              <div className="text-[11px] line-through text-[#6d7180]">
+                              <div className="text-[11px] line-through text-[#6d7180] mt-0.5">
                                 {fg.original_price}
                               </div>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            disabled={claimingId === fg.id}
-                            onClick={() => void handleClaimFreeMobile(fg)}
-                            className={`h-8 px-3 rounded-[7px] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 self-end ${
-                              isFree
-                                ? "bg-[#f4f4f6] text-[#0b0c10]"
-                                : "bg-white/[0.08] text-[#e4e6ef]"
-                            }`}
-                          >
-                            {claimingId === fg.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <ArrowUpRight className="w-3.5 h-3.5" />
+                          <div className="flex flex-col gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyAny}
+                              onClick={() => void handleClaimFreeMobile(fg)}
+                              className={`w-full h-8 px-3 rounded-[8px] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55 ${
+                                isFree
+                                  ? "bg-[#f4f4f6] active:bg-white text-[#0b0c10]"
+                                  : "bg-white/[0.08] active:bg-white/[0.14] text-[#e4e6ef]"
+                              }`}
+                            >
+                              {busySingle ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              )}
+                              {busySingle
+                                ? "Alınıyor..."
+                                : isFree
+                                ? "Ücretsiz Al"
+                                : "İncele"}
+                            </button>
+                            {isFree && accounts.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={busyAny}
+                                onClick={() => void handleClaimFreeAllMobile(fg)}
+                                className="w-full h-8 px-2.5 rounded-[8px] bg-white/[0.06] active:bg-white/[0.12] border border-white/[0.09] text-[#d6d9e6] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55"
+                              >
+                                {busyAll ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Users className="w-3 h-3 text-white/70" />
+                                )}
+                                {busyAll
+                                  ? "Tümüne Alınıyor..."
+                                  : `Tüm Hesaplara Al (${accounts.length})`}
+                              </button>
                             )}
-                            {claimingId === fg.id
-                              ? "Alınıyor..."
-                              : isFree
-                              ? "Ücretsiz Al"
-                              : "İncele"}
-                          </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -852,10 +950,13 @@ export default function MobileApp() {
             </div>
             {freeGames.map((fg) => {
               const isFree = fg.status === "free_now";
+              const busySingle = claimingId === `${fg.id}:single`;
+              const busyAll = claimingId === `${fg.id}:all`;
+              const busyAny = busySingle || busyAll;
               return (
                 <div
                   key={fg.id}
-                  className="rounded-[12px] bg-[#14151c] border border-white/[0.08] overflow-hidden"
+                  className="rounded-[13px] bg-[#13151d] border border-white/[0.08] overflow-hidden"
                 >
                   {fg.image_url && (
                     <img
@@ -864,9 +965,9 @@ export default function MobileApp() {
                       className="w-full h-40 object-cover"
                     />
                   )}
-                  <div className="p-3.5 flex items-center justify-between gap-3">
+                  <div className="p-3.5 space-y-3">
                     <div className="min-w-0">
-                      <div className="text-[14px] font-semibold text-white truncate">
+                      <div className="text-[14.5px] font-semibold text-white truncate">
                         {fg.title}
                       </div>
                       <div className="text-[11.5px] text-[#8d90a0] flex items-center gap-2 mt-0.5">
@@ -879,25 +980,37 @@ export default function MobileApp() {
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isFree && accounts.length > 1 && (
-                        <button
-                          type="button"
-                          disabled={claimingId === fg.id}
-                          onClick={() => void handleClaimFreeAllMobile(fg)}
-                          className="h-9 px-2.5 rounded-[8px] bg-white/[0.08] text-[#dbeafe] text-[11px] font-semibold"
-                        >
-                          Tümü
-                        </button>
-                      )}
+                    <div className="flex flex-col gap-1.5">
                       <button
                         type="button"
-                        disabled={claimingId === fg.id}
+                        disabled={busyAny}
                         onClick={() => void handleClaimFreeMobile(fg)}
-                        className="h-9 px-3.5 rounded-[8px] bg-[#0078f2] text-white text-[12px] font-semibold shrink-0 disabled:opacity-60"
+                        className={`w-full h-9 px-3.5 rounded-[8px] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-55 ${
+                          isFree
+                            ? "bg-[#f4f4f6] active:bg-white text-[#0b0c10]"
+                            : "bg-white/[0.08] text-white"
+                        }`}
                       >
-                        {claimingId === fg.id ? "Alınıyor..." : isFree ? "Al" : "İncele"}
+                        {busySingle && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {busySingle ? "Alınıyor..." : isFree ? "Ücretsiz Al" : "İncele"}
                       </button>
+                      {isFree && accounts.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={busyAny}
+                          onClick={() => void handleClaimFreeAllMobile(fg)}
+                          className="w-full h-9 px-3 rounded-[8px] bg-white/[0.06] active:bg-white/[0.12] border border-white/[0.09] text-[#d6d9e6] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-55"
+                        >
+                          {busyAll ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Users className="w-3.5 h-3.5 text-white/70" />
+                          )}
+                          {busyAll
+                            ? "Tüm Hesaplara Alınıyor..."
+                            : `Tüm Hesaplara Al (${accounts.length})`}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1269,25 +1382,31 @@ export default function MobileApp() {
               </button>
             </div>
             {[
-              { id: "fortnite" as MobileTab, label: "Fortnite Merkezi", desc: "STW, Winterfest, Ban & Özel Durum", icon: Sparkles, tint: "bg-[#818cf8]/15 text-[#a5b4fc]" },
-              { id: "stw" as MobileTab, label: "STW Harita Uyarıları", desc: "Canlı V-Papel veren görevler", icon: AlertTriangle, tint: "bg-[#f59e0b]/15 text-[#fbbf24]" },
-              { id: "free" as MobileTab, label: "Ücretsiz Oyunlar", desc: "Tek tıkla hesaba ekle", icon: Gift, tint: "bg-[#22c55e]/15 text-[#4ade80]" },
-              { id: "library" as MobileTab, label: "Epic Kütüphane", desc: "Tüm oyunların 2D listesi", icon: LayoutGrid, tint: "bg-[#38bdf8]/15 text-[#7dd3fc]" },
-              { id: "drops" as MobileTab, label: "Twitch Drops Miner", desc: "Ekran kilitliyken arka planda kas", icon: Tv, tint: "bg-[#9146ff]/18 text-[#c4b5fd]" },
-              { id: "accounts" as MobileTab, label: "Hesap Yönetimi", desc: "Epic hesapları ve token araçları", icon: Users, tint: "bg-[#0ea5e9]/15 text-[#38bdf8]" },
-              { id: "settings" as MobileTab, label: "Ayarlar & Pil", desc: "Bildirimler, arka plan & konsol", icon: Settings, tint: "bg-white/[0.08] text-[#cbd5e1]" },
+              { id: "fortnite" as MobileTab, label: "Fortnite Merkezi", desc: "STW, Winterfest, Ban & Özel Durum", emblem: <FortniteMarkEmblem className="w-[18px] h-[18px]" /> },
+              { id: "stw" as MobileTab, label: "STW Harita Uyarıları", desc: "Canlı V-Papel veren görevler", emblem: <StormAlertEmblem className="w-[18px] h-[18px]" /> },
+              { id: "free" as MobileTab, label: "Ücretsiz Oyunlar", desc: "Tek tıkla veya tüm hesaplara ekle", emblem: <Gift className="w-[18px] h-[18px]" /> },
+              { id: "library" as MobileTab, label: "Epic Kütüphane", desc: "Tüm oyunların 2D listesi", emblem: <LayoutGrid className="w-[18px] h-[18px]" /> },
+              { id: "drops" as MobileTab, label: "Twitch Drops Miner", desc: "Ekran kilitliyken arka planda kas", emblem: <TwitchGlitchEmblem className="w-[18px] h-[18px]" /> },
+              { id: "accounts" as MobileTab, label: "Hesap Yönetimi", desc: "Epic hesapları ve token araçları", emblem: <Users className="w-[18px] h-[18px]" /> },
+              { id: "settings" as MobileTab, label: "Ayarlar & Pil", desc: "Bildirimler, arka plan & konsol", emblem: <Settings className="w-[18px] h-[18px]" /> },
             ].map((row) => (
               <button
                 key={row.id}
                 type="button"
                 onClick={() => openTab(row.id)}
                 className={`w-full py-2 px-2.5 rounded-[12px] active:bg-white/[0.08] flex items-center justify-between text-left transition-colors ${
-                  activeTab === row.id ? "bg-white/[0.06]" : ""
+                  activeTab === row.id ? "bg-white/[0.07]" : ""
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${row.tint}`}>
-                    <row.icon className="w-4.5 h-4.5" />
+                  <div
+                    className={`w-9 h-9 rounded-[10px] border flex items-center justify-center shrink-0 ${
+                      activeTab === row.id
+                        ? "bg-white/[0.12] border-white/[0.2] text-white"
+                        : "bg-white/[0.04] border-white/[0.07] text-[#c8ccd9]"
+                    }`}
+                  >
+                    {row.emblem}
                   </div>
                   <div className="min-w-0">
                     <div className="text-[13.5px] font-semibold text-[#f4f6fb] truncate">
