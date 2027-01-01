@@ -23,6 +23,8 @@ import {
   ChevronDown,
   Layers,
   X,
+  Pause,
+  HardDrive,
 } from "lucide-react";
 import { AccountAvatar } from "../components/AccountAvatar";
 import type {
@@ -30,6 +32,7 @@ import type {
   BulkClaimFallbackItem,
   BulkClaimProgressEvent,
   BulkDiscountClaimResult,
+  DownloadProgressEvent,
   EpicFreeGame,
   EpicRewardsInfo,
   LibraryGame,
@@ -39,8 +42,10 @@ import type {
 import {
   formatBuildVersionPair,
   formatBytes,
+  formatDuration,
   formatFreeGameTime,
   formatPlaytime,
+  formatSpeed,
   getFortniteInstalledAddons,
   toCachedImageUrl,
 } from "../utils";
@@ -81,6 +86,11 @@ interface HomePageProps {
   onGoToAccounts: () => void;
   onGoToDailyQuests: () => void;
   onGoToStwAlerts: () => void;
+  downloadProgress?: DownloadProgressEvent | null;
+  onPauseDownload?: () => void;
+  onResumeDownload?: () => void;
+  onCancelDownload?: () => void;
+  onGoToDownloads?: () => void;
 }
 
 function formatRewardAmount(amount: number, currency: string): string {
@@ -123,6 +133,11 @@ export function HomePage({
   onGoToAccounts,
   onGoToDailyQuests,
   onGoToStwAlerts,
+  downloadProgress = null,
+  onPauseDownload,
+  onResumeDownload,
+  onCancelDownload,
+  onGoToDownloads,
 }: HomePageProps) {
   const [launching, setLaunching] = useState(false);
   const [claimingId, setClaimingId] = useState<string | null>(null);
@@ -195,6 +210,210 @@ export function HomePage({
       end_date: null,
     };
     await onClaimFreeGame(synthetic, accountId, false);
+  };
+
+  const renderActiveDownloadCard = (isCinematic: boolean) => {
+    if (
+      !downloadProgress ||
+      ![
+        "analyzing",
+        "staging",
+        "downloading",
+        "verifying",
+        "cleaning",
+        "paused",
+      ].includes(downloadProgress.phase)
+    ) {
+      return null;
+    }
+
+    const dlPct =
+      downloadProgress.total_download_bytes > 0
+        ? Math.min(
+            100,
+            (downloadProgress.downloaded_bytes /
+              downloadProgress.total_download_bytes) *
+              100
+          )
+        : downloadProgress.total_write_bytes > 0
+        ? Math.min(
+            100,
+            (downloadProgress.written_bytes /
+              downloadProgress.total_write_bytes) *
+              100
+          )
+        : 0;
+
+    const matchedGame = library.find(
+      (g) => g.app_name.toLowerCase() === downloadProgress.app_name.toLowerCase()
+    );
+    const artUrl = matchedGame?.wide_art_url ?? matchedGame?.box_art_url ?? null;
+    const isPaused =
+      downloadProgress.is_paused || downloadProgress.phase === "paused";
+    const phaseText =
+      downloadProgress.phase === "paused" || isPaused
+        ? "Duraklatıldı"
+        : downloadProgress.phase === "verifying"
+        ? "Doğrulanıyor"
+        : downloadProgress.phase === "analyzing" ||
+          downloadProgress.phase === "staging"
+        ? "Hazırlanıyor"
+        : downloadProgress.phase === "cleaning"
+        ? "Tamamlanıyor"
+        : matchedGame?.is_installed
+        ? "Güncelleniyor"
+        : "İndiriliyor";
+
+    return (
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[14px] font-semibold text-[#f4f4f6] flex items-center gap-2">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isPaused ? "bg-[#f59e0b]" : "bg-[#38bdf8] animate-pulse"
+              }`}
+            />
+            <span>Aktif İndirme / Güncelleme</span>
+          </h2>
+          {onGoToDownloads && (
+            <button
+              type="button"
+              onClick={onGoToDownloads}
+              className="text-[12px] text-[#8a8d9e] hover:text-white inline-flex items-center gap-1 transition-colors"
+            >
+              İndirmeler
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div
+          className={`rounded-[10px] border overflow-hidden ${
+            isCinematic
+              ? "bg-[#13141b] border-white/[0.09]"
+              : "bg-[#16161b] border-white/[0.08]"
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row items-stretch">
+            {artUrl && (
+              <div className="relative w-full sm:w-[172px] h-24 sm:h-auto shrink-0 bg-[#1a1c26] overflow-hidden">
+                <img
+                  src={artUrl}
+                  alt={downloadProgress.title}
+                  className="w-full h-full object-cover"
+                />
+                <div
+                  className={`hidden sm:block absolute inset-0 bg-gradient-to-r from-transparent ${
+                    isCinematic
+                      ? "via-[#13141b]/45 to-[#13141b]"
+                      : "via-[#16161b]/45 to-[#16161b]"
+                  }`}
+                />
+              </div>
+            )}
+
+            <div className="flex-1 min-w-0 p-4 flex flex-col justify-between gap-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-[14.5px] font-semibold text-white truncate">
+                      {downloadProgress.title}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-[5px] text-[10.5px] font-semibold shrink-0 ${
+                        isPaused
+                          ? "bg-[#f59e0b]/15 text-[#fbbf24]"
+                          : "bg-[#38bdf8]/15 text-[#7dd3fc]"
+                      }`}
+                    >
+                      {phaseText}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[#9b9ba8] mt-1 tabular-nums">
+                    <span className="text-[#f4f4f6] font-semibold">
+                      %{dlPct.toFixed(1)}
+                    </span>
+                    <span>
+                      {formatBytes(downloadProgress.downloaded_bytes)} /{" "}
+                      {formatBytes(downloadProgress.total_download_bytes)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#7dd3fc]">
+                      <Download className="w-3 h-3" />
+                      {formatSpeed(isPaused ? 0 : downloadProgress.download_speed_bps)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#f472b6]">
+                      <HardDrive className="w-3 h-3" />
+                      {formatSpeed(isPaused ? 0 : downloadProgress.disk_speed_bps)}
+                    </span>
+                    {!isPaused &&
+                      downloadProgress.eta_seconds !== null &&
+                      downloadProgress.eta_seconds > 0 && (
+                        <span>
+                          {formatDuration(downloadProgress.eta_seconds)} kaldı
+                        </span>
+                      )}
+                    {downloadProgress.total_files > 0 && (
+                      <span className="text-[#7d7d8a]">
+                        {downloadProgress.completed_files}/
+                        {downloadProgress.total_files} dosya
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isPaused ? (
+                    onResumeDownload && (
+                      <button
+                        type="button"
+                        onClick={onResumeDownload}
+                        title="Devam Et"
+                        className="h-8 px-3 rounded-[7px] bg-[#f4f4f6] hover:bg-white text-[#0b0c10] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Devam
+                      </button>
+                    )
+                  ) : (
+                    onPauseDownload && (
+                      <button
+                        type="button"
+                        onClick={onPauseDownload}
+                        title="Duraklat"
+                        className="h-8 px-3 rounded-[7px] bg-white/[0.08] hover:bg-white/[0.15] text-[#f4f4f6] text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Pause className="w-3.5 h-3.5" />
+                        Duraklat
+                      </button>
+                    )
+                  )}
+                  {onCancelDownload && (
+                    <button
+                      type="button"
+                      onClick={onCancelDownload}
+                      title="İptal Et"
+                      className="w-8 h-8 rounded-[7px] bg-white/[0.05] hover:bg-[#e5484d]/20 text-[#9b9ba8] hover:text-[#ff8a8f] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="w-full h-[6px] rounded-full bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.max(dlPct, 1.5)}%`,
+                    background: isPaused ? "#f59e0b" : "#38bdf8",
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
   };
 
   const renderBulk100OffBar = (isCinematic: boolean) => {
@@ -1414,6 +1633,8 @@ export function HomePage({
               {renderBulk100OffBar(true)}
             </section>
           )}
+
+          {renderActiveDownloadCard(true)}
         </div>
       </div>
     );
@@ -2162,6 +2383,8 @@ export function HomePage({
           {renderBulk100OffBar(false)}
         </section>
       )}
+
+      {renderActiveDownloadCard(false)}
     </div>
   );
 }

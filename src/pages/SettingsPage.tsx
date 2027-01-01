@@ -20,12 +20,17 @@ import {
   Link2,
   Loader2,
   Power,
+  QrCode,
   Radio,
   RefreshCw,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   Terminal,
   Trash2,
+  Wifi,
 } from "lucide-react";
+import QRCode from "qrcode";
 import { api } from "../api";
 import type {
   AppUpdateInfo,
@@ -36,6 +41,7 @@ import type {
   LauncherSettings,
   MemoryStats,
   RankedTrackInfo,
+  RemoteHostStatus,
   ThirdPartyLaunchersOverview,
   UiTheme,
   Viewer3DStatus,
@@ -52,10 +58,12 @@ interface SettingsPageProps {
   onSyncEglNow: () => Promise<void>;
   onSelectUiTheme: (theme: UiTheme) => Promise<void>;
   onSave: (next: LauncherSettings) => Promise<void>;
+  isMobile?: boolean;
 }
 
 type SettingsCategory =
   | "general"
+  | "remote"
   | "drops"
   | "discord"
   | "downloads"
@@ -334,6 +342,7 @@ export function SettingsPage({
   onSyncEglNow,
   onSelectUiTheme,
   onSave,
+  isMobile = false,
 }: SettingsPageProps) {
   const [checkingAppUpdate, setCheckingAppUpdate] = useState(false);
   const [form, setForm] = useState<LauncherSettings>(() => ({
@@ -365,7 +374,49 @@ export function SettingsPage({
   const [tpLoading, setTpLoading] = useState(false);
   const [tpBusyProvider, setTpBusyProvider] = useState<string | null>(null);
   const [tpError, setTpError] = useState<string | null>(null);
+  const [remoteHost, setRemoteHost] = useState<RemoteHostStatus | null>(null);
+  const [remoteQrDataUrl, setRemoteQrDataUrl] = useState<string | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteCopied, setRemoteCopied] = useState(false);
   const consoleEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadRemoteHostStatus = async () => {
+    if (isMobile) return;
+    try {
+      const st = await api.remoteGetHostStatus();
+      setRemoteHost(st);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (category === "remote" && !isMobile) {
+      void loadRemoteHostStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category, isMobile]);
+
+  useEffect(() => {
+    if (!remoteHost?.pairing_uri) {
+      setRemoteQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    QRCode.toDataURL(remoteHost.pairing_uri, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#0b0c10", light: "#ffffff" },
+    })
+      .then((url) => {
+        if (!cancelled) setRemoteQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteHost?.pairing_uri]);
 
   const loadThirdPartyOverview = async () => {
     setTpLoading(true);
@@ -601,6 +652,8 @@ export function SettingsPage({
         (settings.twitch_drop_windows_notifications ?? true) ||
       (form.twitch_drop_notify_only_in_background ?? true) !==
         (settings.twitch_drop_notify_only_in_background ?? true) ||
+      (form.social_dm_notifications ?? true) !==
+        (settings.social_dm_notifications ?? true) ||
       form.default_fortnite_args !== settings.default_fortnite_args ||
       form.minimize_on_launch !== settings.minimize_on_launch ||
       (form.free_game_claim_mode ?? "popup") !==
@@ -670,6 +723,9 @@ export function SettingsPage({
     badge?: number;
   }> = [
     { id: "general", label: "Genel & Klasörler", icon: FolderCog },
+    ...(!isMobile
+      ? [{ id: "remote" as SettingsCategory, label: "Mobil Bağlantı", icon: Smartphone }]
+      : []),
     { id: "drops", label: "Droplar", icon: Gift },
     { id: "discord", label: "Discord RPC", icon: Radio },
     { id: "downloads", label: "İndirme & Ağ", icon: Gauge },
@@ -2701,6 +2757,41 @@ export function SettingsPage({
                     onClick={() =>
                       setForm({
                         ...form,
+                        social_dm_notifications: !(
+                          form.social_dm_notifications ?? true
+                        ),
+                      })
+                    }
+                    className="p-4 flex items-center justify-between gap-6 cursor-pointer hover:bg-white/[0.02] transition-colors"
+                  >
+                    <div>
+                      <div className="text-[13px] font-medium text-[#f4f4f6]">
+                        Sosyal mesaj (DM) bildirimleri ve görev çubuğu uyarısı
+                      </div>
+                      <div className="text-[12px] text-[#7d7d8a] mt-0.5">
+                        Bir arkadaşın mesaj gönderdiğinde avatarlı Windows bildirimi
+                        gösterir ve mesajı okuyana kadar görev çubuğundaki ikonu yanıp
+                        söndürür. Sosyal panelin üstündeki çan ikonundan da anında
+                        kapatıp açabilirsin.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={form.social_dm_notifications ?? true}
+                      onToggle={() =>
+                        setForm({
+                          ...form,
+                          social_dm_notifications: !(
+                            form.social_dm_notifications ?? true
+                          ),
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div
+                    onClick={() =>
+                      setForm({
+                        ...form,
                         twitch_drop_windows_notifications: !(
                           form.twitch_drop_windows_notifications ?? true
                         ),
@@ -2846,6 +2937,201 @@ export function SettingsPage({
                 </div>
               </section>
             </>
+          )}
+
+          {category === "remote" && !isMobile && (
+            <section className="space-y-4">
+              <div className="rounded-[10px] bg-[#13141b] border border-white/[0.08] p-5 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Smartphone className="w-4.5 h-4.5 text-[#38bdf8]" />
+                      <h2 className="text-[15px] font-semibold text-white">
+                        Mobil Uzaktan İndirme &amp; Canlı İzleme
+                      </h2>
+                    </div>
+                    <p className="text-[12.5px] text-[#8e91a0] max-w-xl leading-relaxed">
+                      Telefondaki Nexus Launcher&apos;dan bu bilgisayara uzaktan
+                      oyun indirtebilir, bekleyen güncellemeleri başlatabilir ve
+                      devam eden indirmelerin hızını, yüzdesini canlı olarak
+                      izleyebilirsin.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={remoteBusy || !remoteHost}
+                    onClick={async () => {
+                      if (!remoteHost) return;
+                      setRemoteBusy(true);
+                      try {
+                        const next = await api.remoteSetHostEnabled(
+                          !remoteHost.enabled
+                        );
+                        setRemoteHost(next);
+                      } finally {
+                        setRemoteBusy(false);
+                      }
+                    }}
+                    className={`h-8.5 px-3.5 rounded-[7px] text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                      remoteHost?.enabled
+                        ? "bg-[#22c55e]/15 border-[#22c55e]/40 text-[#86efac] hover:bg-[#22c55e]/22"
+                        : "bg-white/[0.06] border-white/[0.12] text-[#c4c6d4] hover:bg-white/[0.12]"
+                    }`}
+                  >
+                    {remoteHost?.enabled ? "Aktif (Kapat)" : "Kapalı (Etkinleştir)"}
+                  </button>
+                </div>
+
+                {/* Live Transport Status Bar */}
+                <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] border ${
+                      remoteHost?.lan_running
+                        ? "bg-[#22c55e]/10 border-[#22c55e]/30 text-[#86efac]"
+                        : "bg-white/[0.04] border-white/[0.08] text-[#8e91a0]"
+                    }`}
+                  >
+                    <Wifi className="w-3.5 h-3.5" />
+                    LAN:{" "}
+                    {remoteHost?.lan_addr
+                      ? remoteHost.lan_addr
+                      : "Bekleniyor..."}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] border ${
+                      remoteHost?.relay_connected
+                        ? "bg-[#38bdf8]/10 border-[#38bdf8]/30 text-[#7dd3fc]"
+                        : "bg-white/[0.04] border-white/[0.08] text-[#8e91a0]"
+                    }`}
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    İnternet Rölesi (ntfy.sh):{" "}
+                    {remoteHost?.relay_connected ? "Bağlı" : "Bağlanıyor..."}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-white/[0.04] border border-white/[0.08] text-[#b4b7c6]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#4ade80]" />
+                    256-bit Uçtan Uca Şifreli
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void loadRemoteHostStatus()}
+                    className="ml-auto h-7 px-2.5 rounded-[6px] bg-white/[0.06] hover:bg-white/[0.12] text-[#c4c6d4] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Yenile
+                  </button>
+                </div>
+
+                {remoteHost?.enabled ? (
+                  <div className="grid grid-cols-1 md:grid-cols-[216px_minmax(0,1fr)] gap-5 items-center pt-2 border-t border-white/[0.06]">
+                    {/* Crisp Scannable QR Box */}
+                    <div className="rounded-[12px] bg-white p-3 w-[216px] h-[216px] mx-auto md:mx-0 flex items-center justify-center shadow-lg">
+                      {remoteQrDataUrl ? (
+                        <img
+                          src={remoteQrDataUrl}
+                          alt="Nexus PC Eşleşme QR Kodu"
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <Loader2 className="w-7 h-7 text-[#0b0c10] animate-spin" />
+                      )}
+                    </div>
+
+                    <div className="space-y-3 min-w-0">
+                      <div>
+                        <div className="text-[13.5px] font-semibold text-white flex items-center gap-2">
+                          <QrCode className="w-4 h-4 text-[#38bdf8]" />
+                          Telefonundan QR Kodu Okut ({remoteHost.pc_name})
+                        </div>
+                        <p className="text-[12px] text-[#8e91a0] mt-1 leading-relaxed">
+                          Mobil uygulamada <strong>Kütüphane</strong> veya{" "}
+                          <strong>Ayarlar → PC Eşleştirme</strong> ekranını açıp
+                          bu QR kodu okutman yeterli. Aynı Wi-Fi ağındayken
+                          doğrudan LAN üzerinden gecikmesiz çalışır, dışarıdayken
+                          otomatik olarak şifreli internet rölesine geçer.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-[#7e8294]">
+                          Manuel Eşleşme Kodu (QR okutamazsan kopyala)
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={remoteHost.pairing_uri}
+                            className="flex-1 min-w-0 h-8.5 px-3 rounded-[7px] bg-[#0b0c11] border border-white/[0.09] text-[11.5px] font-mono text-[#c8cbd8] select-all"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  remoteHost.pairing_uri
+                                );
+                                setRemoteCopied(true);
+                                window.setTimeout(
+                                  () => setRemoteCopied(false),
+                                  1800
+                                );
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="h-8.5 px-3 rounded-[7px] bg-[#f4f4f6] hover:bg-white text-[#0b0c10] text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          >
+                            {remoteCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                Kopyalandı
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                Kopyala
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                        <span className="text-[11.5px] text-[#787c8e]">
+                          Eşleşme anahtarını sıfırlarsan daha önce eşlenmiş
+                          telefonların erişimi anında kesilir.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={remoteBusy}
+                          onClick={async () => {
+                            setRemoteBusy(true);
+                            try {
+                              const next =
+                                await api.remoteRegenerateHostSecret();
+                              setRemoteHost(next);
+                            } finally {
+                              setRemoteBusy(false);
+                            }
+                          }}
+                          className="h-8 px-3 rounded-[6px] bg-[#ef4444]/12 hover:bg-[#ef4444]/22 border border-[#ef4444]/30 text-[#fca5a5] text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Anahtarı Sıfırla
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-[8px] bg-[#0e0f15] border border-white/[0.06] p-4 text-[12.5px] text-[#8a8d9e]">
+                    Uzaktan PC kontrolü şu anda kapalı. Etkinleştirdiğinde QR
+                    eşleşme kodu ve yerel/internet bağlantısı otomatik olarak
+                    başlar.
+                  </div>
+                )}
+              </div>
+            </section>
           )}
         </div>
       </div>

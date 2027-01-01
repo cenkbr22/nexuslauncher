@@ -6,14 +6,24 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Download,
   Gift,
+  HardDrive,
   Info,
   LayoutGrid,
   Loader2,
+  Monitor,
+  Pause,
+  Play,
   Plus,
+  QrCode,
+  Radio,
   RefreshCw,
+  Search,
   Settings,
+  Unlink,
   Users,
+  Wifi,
   X,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
@@ -21,6 +31,7 @@ import { api } from "../api";
 import { AccountAvatar } from "../components/AccountAvatar";
 import { AddAccountModal } from "../components/AddAccountModal";
 import { AddTwitchAccountModal } from "../components/AddTwitchAccountModal";
+import { RemotePcPairModal } from "../components/RemotePcPairModal";
 import { SocialPanel } from "../components/SocialPanel";
 import { AccountsPage } from "../pages/AccountsPage";
 import { DailyQuestsPage } from "../pages/DailyQuestsPage";
@@ -38,12 +49,20 @@ import type {
   FortniteServerStatus,
   LauncherSettings,
   LibraryGame,
+  RemotePcGameState,
+  RemotePcStateResponse,
   TwitchAccountSummary,
   TwitchDropClaimedEvent,
   TwitchDropsDashboardState,
   UiTheme,
 } from "../types";
-import { errorMessage, toCachedImageUrl } from "../utils";
+import {
+  errorMessage,
+  formatBytes,
+  formatDuration,
+  formatSpeed,
+  toCachedImageUrl,
+} from "../utils";
 
 type MobileTab =
   | "home"
@@ -95,6 +114,7 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   ui_theme: "cinematic",
   twitch_drop_windows_notifications: false,
   twitch_drop_notify_only_in_background: false,
+  social_dm_notifications: true,
   epic_presence_custom_enabled: false,
   epic_presence_custom_text: "Nexus Launcher",
 };
@@ -211,6 +231,12 @@ export default function MobileApp() {
   const [dropsState, setDropsState] = useState<TwitchDropsDashboardState>(EMPTY_DROPS);
   const [appVersion, setAppVersion] = useState("1.0.75");
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null);
+  const [remotePc, setRemotePc] = useState<RemotePcStateResponse | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteCmdBusy, setRemoteCmdBusy] = useState<string | null>(null);
+  const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [libSearch, setLibSearch] = useState("");
+  const [libFilter, setLibFilter] = useState<"all" | "installed" | "updates">("all");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
 
@@ -317,6 +343,65 @@ export default function MobileApp() {
   }, [notify]);
 
   const lastServerStatusRef = useRef<string | null>(null);
+  const loadRemotePcState = useCallback(async (forceSync = false) => {
+    setRemoteLoading(true);
+    try {
+      const resp = await api.remoteFetchPcState(forceSync);
+      setRemotePc(resp);
+      return resp;
+    } catch {
+      return null;
+    } finally {
+      setRemoteLoading(false);
+    }
+  }, []);
+
+  const handleRemoteCommand = useCallback(
+    async (
+      busyKey: string,
+      params: {
+        action:
+          | "sync"
+          | "install_or_update"
+          | "pause"
+          | "resume"
+          | "cancel"
+          | "check_updates";
+        appName?: string;
+        namespace?: string;
+        catalogItemId?: string;
+        title?: string;
+      }
+    ) => {
+      if (remoteCmdBusy) return;
+      setRemoteCmdBusy(busyKey);
+      try {
+        const res = await api.remoteSendPcCommand(params);
+        if (res.state) {
+          setRemotePc((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  online: true,
+                  state: res.state,
+                  error: null,
+                }
+              : prev
+          );
+        }
+        notify(res.ok ? "success" : "error", res.message);
+        if (!res.state) {
+          void loadRemotePcState(false);
+        }
+      } catch (e) {
+        notify("error", "PC komutu gönderilemedi", errorMessage(e));
+      } finally {
+        setRemoteCmdBusy(null);
+      }
+    },
+    [loadRemotePcState, notify, remoteCmdBusy]
+  );
+
   const loadServerStatus = useCallback(async () => {
     try {
       const next = await api.getFortniteServerStatus();
@@ -350,6 +435,7 @@ export default function MobileApp() {
       setDropsState(drops);
       void loadServerStatus();
       void loadFreeGames(false);
+      void loadRemotePcState(false);
       if (accs.length > 0) {
         void loadRewards();
       }
@@ -390,18 +476,246 @@ export default function MobileApp() {
       unlistenDrops?.();
       unlistenDropClaimed?.();
     };
-  }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus, notify]);
+  }, [loadAccounts, loadFreeGames, loadRemotePcState, loadRewards, loadServerStatus, notify]);
+
+  const remoteActiveDl = useMemo(() => {
+    const dl = remotePc?.state?.active_download ?? null;
+    if (!dl) return null;
+    if (
+      ![
+        "analyzing",
+        "staging",
+        "downloading",
+        "verifying",
+        "cleaning",
+        "paused",
+      ].includes(dl.phase)
+    ) {
+      return null;
+    }
+    return dl;
+  }, [remotePc?.state?.active_download]);
+
+  // Adaptive live telemetry polling for paired PC (fast on LAN during downloads, gentle when idle)
+  useEffect(() => {
+    if (!remotePc?.paired) return;
+    const isDownloading = Boolean(remoteActiveDl);
+    const intervalMs = isDownloading
+      ? remotePc.transport === "lan"
+        ? 1500
+        : 3200
+      : activeTab === "library"
+      ? 12_000
+      : activeTab === "home"
+      ? 25_000
+      : 45_000;
+
+    const timer = window.setInterval(() => {
+      void loadRemotePcState(false);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    remotePc?.paired,
+    remotePc?.transport,
+    remoteActiveDl,
+    activeTab,
+    loadRemotePcState,
+  ]);
+
+  const pcGamesByApp = useMemo(() => {
+    const map = new Map<string, RemotePcGameState>();
+    for (const g of remotePc?.state?.games ?? []) {
+      map.set(g.app_name.toLowerCase(), g);
+    }
+    return map;
+  }, [remotePc?.state?.games]);
+
+  const pcPendingUpdates = useMemo(
+    () => (remotePc?.state?.games ?? []).filter((g) => g.update_available),
+    [remotePc?.state?.games]
+  );
+
+  const filteredMobileLibrary = useMemo(() => {
+    const q = libSearch.trim().toLowerCase();
+    return library.filter((g) => {
+      if (q && !g.title.toLowerCase().includes(q) && !g.app_name.toLowerCase().includes(q)) {
+        return false;
+      }
+      const pcG = pcGamesByApp.get(g.app_name.toLowerCase());
+      if (libFilter === "installed") return Boolean(pcG?.is_installed);
+      if (libFilter === "updates") return Boolean(pcG?.update_available);
+      return true;
+    });
+  }, [library, libSearch, libFilter, pcGamesByApp]);
+
+  const renderRemoteDownloadCard = (compact = false) => {
+    if (!remotePc?.paired || !remoteActiveDl) return null;
+    const dl = remoteActiveDl;
+    const dlPct =
+      dl.total_download_bytes > 0
+        ? Math.min(100, (dl.downloaded_bytes / dl.total_download_bytes) * 100)
+        : dl.total_write_bytes > 0
+        ? Math.min(100, (dl.written_bytes / dl.total_write_bytes) * 100)
+        : 0;
+    const isPaused = dl.is_paused || dl.phase === "paused";
+    const matchedPcGame = pcGamesByApp.get(dl.app_name.toLowerCase());
+    const phaseLabel = isPaused
+      ? "Duraklatıldı"
+      : dl.phase === "verifying"
+      ? "Doğrulanıyor"
+      : dl.phase === "analyzing" || dl.phase === "staging"
+      ? "Hazırlanıyor"
+      : dl.phase === "cleaning"
+      ? "Tamamlanıyor"
+      : matchedPcGame?.is_installed
+      ? "Güncelleniyor"
+      : "İndiriliyor";
+    const pcName =
+      remotePc.state?.pc_name ?? remotePc.paired_pc?.pc_name ?? "PC";
+    const transportBadge =
+      remotePc.transport === "lan"
+        ? "LAN"
+        : remotePc.transport === "relay"
+        ? "İnternet"
+        : "Çevrimdışı";
+
+    return (
+      <section
+        className={`rounded-[15px] bg-[#121520] border border-[#38bdf8]/28 ${
+          compact ? "p-3.5" : "p-4"
+        } space-y-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.35)]`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                isPaused ? "bg-[#f59e0b]" : "bg-[#38bdf8] animate-pulse"
+              }`}
+            />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#7dd3fc] truncate">
+              {pcName} · {phaseLabel}
+            </span>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-[5px] text-[9.5px] font-bold shrink-0 ${
+              remotePc.transport === "lan"
+                ? "bg-[#22c55e]/15 text-[#86efac]"
+                : "bg-[#38bdf8]/15 text-[#7dd3fc]"
+            }`}
+          >
+            {transportBadge}
+          </span>
+        </div>
+
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="text-[14.5px] font-bold text-white truncate">
+            {dl.title}
+          </div>
+          <div className="text-[15px] font-bold text-[#38bdf8] tabular-nums shrink-0">
+            %{dlPct.toFixed(1)}
+          </div>
+        </div>
+
+        <div className="w-full h-[6px] rounded-full bg-white/[0.08] overflow-hidden">
+          <div
+            className="h-full rounded-full transition-all duration-300"
+            style={{
+              width: `${Math.max(dlPct, 1.5)}%`,
+              background: isPaused ? "#f59e0b" : "#38bdf8",
+            }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums">
+          <div className="flex items-center gap-1.5 text-[#c8cede]">
+            <Download className="w-3 h-3 text-[#38bdf8] shrink-0" />
+            <span>{formatSpeed(isPaused ? 0 : dl.download_speed_bps)}</span>
+          </div>
+          <div className="flex items-center justify-end gap-1.5 text-[#c8cede]">
+            <HardDrive className="w-3 h-3 text-[#f472b6] shrink-0" />
+            <span>{formatSpeed(isPaused ? 0 : dl.disk_speed_bps)}</span>
+          </div>
+          <div className="text-[#8e95ab] truncate">
+            {formatBytes(dl.downloaded_bytes)} / {formatBytes(dl.total_download_bytes)}
+          </div>
+          <div className="text-[#8e95ab] text-right truncate">
+            {!isPaused && dl.eta_seconds !== null && dl.eta_seconds > 0
+              ? `${formatDuration(dl.eta_seconds)} kaldı`
+              : dl.total_files > 0
+              ? `${dl.completed_files}/${dl.total_files} dosya`
+              : ""}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 pt-1">
+          {isPaused ? (
+            <button
+              type="button"
+              disabled={remoteCmdBusy !== null}
+              onClick={() =>
+                void handleRemoteCommand("resume", { action: "resume" })
+              }
+              className="flex-1 h-8.5 rounded-[8px] bg-[#f4f5f8] active:bg-white disabled:opacity-50 text-[#0b0c10] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+            >
+              {remoteCmdBusy === "resume" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Play className="w-3.5 h-3.5 fill-current" />
+              )}
+              Devam Et
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={remoteCmdBusy !== null}
+              onClick={() =>
+                void handleRemoteCommand("pause", { action: "pause" })
+              }
+              className="flex-1 h-8.5 rounded-[8px] bg-white/[0.08] active:bg-white/[0.15] disabled:opacity-50 text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+            >
+              {remoteCmdBusy === "pause" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Pause className="w-3.5 h-3.5" />
+              )}
+              Duraklat
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={remoteCmdBusy !== null}
+            onClick={() =>
+              void handleRemoteCommand("cancel", { action: "cancel" })
+            }
+            className="h-8.5 px-3 rounded-[8px] bg-[#ef4444]/12 active:bg-[#ef4444]/25 border border-[#ef4444]/30 disabled:opacity-50 text-[#fca5a5] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+          >
+            {remoteCmdBusy === "cancel" ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <X className="w-3.5 h-3.5" />
+            )}
+            İptal
+          </button>
+        </div>
+      </section>
+    );
+  };
 
   // Always keep realtime Epic Connect DM socket synced with the active account
   // (on launch, after adding first account, and immediately after switching accounts)
   const activeAccountId = activeAccount?.account_id ?? null;
+  const hadMobileActiveAccRef = useRef(false);
   useEffect(() => {
     if (!activeAccountId) {
       setDailyQuestCount(null);
       setVbuckAlertStats(null);
-      void api.socialConnectStop().catch(() => {});
+      if (hadMobileActiveAccRef.current) {
+        hadMobileActiveAccRef.current = false;
+        void api.socialConnectStop().catch(() => {});
+      }
       return;
     }
+    hadMobileActiveAccRef.current = true;
     void api.socialConnectStart(activeAccountId).catch(() => {});
     // Silently hydrate live STW daily quest & V-Bucks map alert counters for the Home Bento cards
     let cancelled = false;
@@ -433,10 +747,15 @@ export default function MobileApp() {
   }, [activeAccountId]);
 
   useEffect(() => {
-    if (activeTab === "library" && library.length === 0 && activeAccount) {
-      void loadLibrary(activeAccount.account_id, false);
+    if (activeTab === "library") {
+      if (library.length === 0 && activeAccount) {
+        void loadLibrary(activeAccount.account_id, false);
+      }
+      if (remotePc?.paired) {
+        void loadRemotePcState(false);
+      }
     }
-  }, [activeTab, activeAccount, library.length, loadLibrary]);
+  }, [activeTab, activeAccount, library.length, loadLibrary, remotePc?.paired, loadRemotePcState]);
 
   const handleSwitchAccount = async (accountId: string) => {
     try {
@@ -1049,6 +1368,9 @@ export default function MobileApp() {
                 </div>
               </section>
             )}
+
+            {/* Live PC Download / Update Progress Card (only visible while actively downloading/updating) */}
+            {renderRemoteDownloadCard(true)}
           </div>
         )}
 
@@ -1308,6 +1630,9 @@ export default function MobileApp() {
                 <ChevronRight className="w-3.5 h-3.5 text-[#6d7386] shrink-0" />
               </button>
             </section>
+
+            {/* Live PC Download / Update Progress Card (only visible while actively downloading/updating) */}
+            {renderRemoteDownloadCard(true)}
           </div>
         )}
 
@@ -1339,6 +1664,24 @@ export default function MobileApp() {
               onClose={() => openTab("home")}
               activeAccount={activeAccount}
               customStatuses={customStatuses}
+              dmNotificationsEnabled={settings.social_dm_notifications ?? true}
+              onToggleDmNotifications={async (enabled) => {
+                const next = { ...settings, social_dm_notifications: enabled };
+                setSettings(next);
+                try {
+                  const saved = await api.saveSettings(next);
+                  setSettings(saved);
+                  notify(
+                    "info",
+                    enabled
+                      ? "Mesaj bildirimleri açıldı"
+                      : "Mesaj bildirimleri kapatıldı"
+                  );
+                } catch (e) {
+                  setSettings(settings);
+                  notify("error", "Ayar kaydedilemedi", errorMessage(e));
+                }
+              }}
               onOpenCustomStatusTab={() => openTab("fortnite")}
               onNotify={notify}
             />
@@ -1463,52 +1806,405 @@ export default function MobileApp() {
 
         {activeTab === "library" && (
           <div className="p-4 space-y-3 pb-6">
-            <div className="flex items-center justify-between">
-              <div className="text-[13px] text-[#9b9ba8]">
-                {library.length} Epic oyunu (mobilde görüntüleme modu)
-              </div>
-              <button
-                type="button"
-                disabled={!activeAccount || libraryLoading}
-                onClick={() =>
-                  activeAccount && void loadLibrary(activeAccount.account_id, true)
-                }
-                className="h-8 px-3 rounded-[7px] bg-white/[0.07] text-[12px] font-medium inline-flex items-center gap-1.5"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${libraryLoading ? "animate-spin" : ""}`}
-                />
-                Yenile
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {library.map((g) => (
-                <div
-                  key={g.app_name}
-                  className="rounded-[10px] bg-[#14151c] border border-white/[0.08] overflow-hidden"
-                >
-                  <div className="aspect-[3/4] bg-[#1b1d26] relative">
-                    {g.box_art_url && (
-                      <img
-                        src={g.box_art_url}
-                        alt={g.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    {g.third_party_provider && (
-                      <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.15] text-[9.5px] font-semibold uppercase text-white">
-                        {g.third_party_provider}
-                      </span>
-                    )}
+            {/* Remote PC Connection & Status Header */}
+            {!remotePc?.paired ? (
+              <div className="rounded-[14px] bg-[#131723] border border-[#38bdf8]/30 p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-bold text-white flex items-center gap-1.5">
+                    <Monitor className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                    <span className="truncate">PC&apos;ni Eşle — Uzaktan İndir</span>
                   </div>
-                  <div className="p-2">
-                    <div className="text-[12px] font-semibold text-white truncate">
-                      {g.title}
-                    </div>
+                  <div className="text-[11px] text-[#98a6c4] mt-0.5 leading-snug">
+                    PC&apos;deki QR kodu okut; buradan tek tıkla oyun indir,
+                    güncelle ve canlı hızı izle.
                   </div>
                 </div>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setPairModalOpen(true)}
+                  className="h-9 px-3 rounded-[9px] bg-[#f4f5f8] active:bg-white text-[#0b0c10] text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  Eşle
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-[14px] bg-[#12151f] border border-white/[0.09] p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        remotePc.online ? "bg-[#22c55e]" : "bg-[#ef4444]"
+                      }`}
+                    />
+                    <span className="text-[13px] font-bold text-white truncate">
+                      {remotePc.state?.pc_name ?? remotePc.paired_pc?.pc_name ?? "PC"}
+                    </span>
+                    <span
+                      className={`px-1.5 py-[1px] rounded text-[9.5px] font-bold shrink-0 ${
+                        remotePc.online
+                          ? remotePc.transport === "lan"
+                            ? "bg-[#22c55e]/15 text-[#86efac]"
+                            : "bg-[#38bdf8]/15 text-[#7dd3fc]"
+                          : "bg-white/[0.07] text-[#8d93a8]"
+                      }`}
+                    >
+                      {remotePc.online
+                        ? remotePc.transport === "lan"
+                          ? "LAN"
+                          : "İnternet"
+                        : "Çevrimdışı"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={remoteCmdBusy !== null || !remotePc.online}
+                      onClick={() =>
+                        void handleRemoteCommand("check_updates", {
+                          action: "check_updates",
+                        })
+                      }
+                      className="h-7 px-2.5 rounded-[7px] bg-white/[0.07] active:bg-white/[0.14] disabled:opacity-45 text-[11px] font-semibold text-[#d6dae8] inline-flex items-center gap-1"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${
+                          remoteCmdBusy === "check_updates" ? "animate-spin" : ""
+                        }`}
+                      />
+                      Güncelleme Tara
+                    </button>
+                    <button
+                      type="button"
+                      disabled={remoteLoading}
+                      onClick={() => void loadRemotePcState(true)}
+                      aria-label="PC durumunu yenile"
+                      className="w-7 h-7 rounded-[7px] bg-white/[0.06] active:bg-white/[0.14] text-[#b4b9cb] flex items-center justify-center"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${remoteLoading ? "animate-spin" : ""}`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#8f96ad] tabular-nums">
+                  {remotePc.state?.active_account_name && (
+                    <span className="inline-flex items-center gap-1">
+                      PC Hesap:{" "}
+                      <strong className="text-[#e4e6ef]">
+                        {remotePc.state.active_account_name}
+                      </strong>
+                      {activeAccount &&
+                        remotePc.state.active_account_id ===
+                          activeAccount.account_id && (
+                          <span className="text-[#4ade80] font-semibold">
+                            (Eşleşti)
+                          </span>
+                        )}
+                    </span>
+                  )}
+                  {remotePc.state?.free_disk_bytes != null && (
+                    <span>
+                      Boş disk:{" "}
+                      <strong className="text-[#d6dae8]">
+                        {formatBytes(remotePc.state.free_disk_bytes)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+
+                {!remotePc.online && remotePc.error && (
+                  <div className="text-[11px] text-[#fca5a5] leading-snug">
+                    {remotePc.error}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Active PC Download / Update Progress */}
+            {renderRemoteDownloadCard(false)}
+
+            {/* Pending Updates Strip on PC */}
+            {remotePc?.online && pcPendingUpdates.length > 0 && (
+              <div className="rounded-[13px] bg-[#211a10] border border-[#f59e0b]/35 p-3 space-y-2">
+                <div className="text-[12px] font-bold text-[#fcd34d] flex items-center gap-1.5">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  PC&apos;de Bekleyen Güncellemeler ({pcPendingUpdates.length})
+                </div>
+                <div className="space-y-1.5">
+                  {pcPendingUpdates.map((upd) => {
+                    const isDownloadingThis =
+                      remoteActiveDl?.app_name.toLowerCase() ===
+                      upd.app_name.toLowerCase();
+                    return (
+                      <div
+                        key={upd.app_name}
+                        className="flex items-center justify-between gap-2 rounded-[9px] bg-black/25 px-2.5 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-semibold text-white truncate">
+                            {upd.title}
+                          </div>
+                          {upd.remote_version && (
+                            <div className="text-[10px] font-mono text-[#d4b06a] truncate">
+                              {upd.remote_version}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            remoteCmdBusy !== null ||
+                            isDownloadingThis ||
+                            Boolean(remoteActiveDl)
+                          }
+                          onClick={() =>
+                            void handleRemoteCommand(`upd:${upd.app_name}`, {
+                              action: "install_or_update",
+                              appName: upd.app_name,
+                              namespace: upd.namespace,
+                              catalogItemId: upd.catalog_item_id,
+                              title: upd.title,
+                            })
+                          }
+                          className="h-8 px-3 rounded-[7px] bg-[#f59e0b] active:bg-[#fbbf24] disabled:opacity-45 text-[#141008] text-[11.5px] font-bold inline-flex items-center gap-1 shrink-0"
+                        >
+                          {remoteCmdBusy === `upd:${upd.app_name}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Download className="w-3 h-3" />
+                          )}
+                          {isDownloadingThis ? "Güncelleniyor" : "Güncelle"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Search & Filter Controls */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-[#7a8096] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={libSearch}
+                    onChange={(e) => setLibSearch(e.target.value)}
+                    placeholder="Kütüphanede oyun ara..."
+                    className="w-full h-9 pl-8.5 pr-3 rounded-[9px] bg-[#13151e] border border-white/[0.08] focus:border-[#38bdf8]/50 outline-none text-[12.5px] text-white placeholder:text-[#686e82]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!activeAccount || libraryLoading}
+                  onClick={() =>
+                    activeAccount && void loadLibrary(activeAccount.account_id, true)
+                  }
+                  className="h-9 px-3 rounded-[9px] bg-white/[0.07] active:bg-white/[0.14] text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${libraryLoading ? "animate-spin" : ""}`}
+                  />
+                  Yenile
+                </button>
+              </div>
+
+              {remotePc?.paired && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: "all", label: `Tümü (${library.length})` },
+                      {
+                        id: "installed",
+                        label: `PC'de Kurulu (${remotePc.state?.games.length ?? 0})`,
+                      },
+                      {
+                        id: "updates",
+                        label: `Güncelleme (${pcPendingUpdates.length})`,
+                      },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setLibFilter(f.id)}
+                      className={`h-7 px-2.5 rounded-[7px] text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                        libFilter === f.id
+                          ? "bg-[#38bdf8]/15 border-[#38bdf8]/40 text-[#7dd3fc]"
+                          : "bg-[#13151e] border-white/[0.08] text-[#8d93a8]"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {filteredMobileLibrary.map((g) => {
+                const pcG = pcGamesByApp.get(g.app_name.toLowerCase());
+                const isDlThis =
+                  remoteActiveDl?.app_name.toLowerCase() ===
+                  g.app_name.toLowerCase();
+                const thisPct =
+                  isDlThis && remoteActiveDl
+                    ? remoteActiveDl.total_download_bytes > 0
+                      ? Math.min(
+                          100,
+                          (remoteActiveDl.downloaded_bytes /
+                            remoteActiveDl.total_download_bytes) *
+                            100
+                        )
+                      : 0
+                    : 0;
+                const busyKey = `dl:${g.app_name}`;
+                const canTriggerRemote =
+                  Boolean(remotePc?.paired && remotePc.online) &&
+                  !remoteActiveDl &&
+                  remoteCmdBusy === null;
+
+                return (
+                  <div
+                    key={g.app_name}
+                    className="rounded-[11px] bg-[#14151c] border border-white/[0.08] overflow-hidden flex flex-col"
+                  >
+                    <div className="aspect-[3/4] bg-[#1b1d26] relative">
+                      {g.box_art_url && (
+                        <img
+                          src={g.box_art_url}
+                          alt={g.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {g.third_party_provider && (
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.15] text-[9.5px] font-semibold uppercase text-white">
+                          {g.third_party_provider}
+                        </span>
+                      )}
+                      {isDlThis ? (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#0b1724]/90 border border-[#38bdf8]/50 text-[9.5px] font-bold text-[#7dd3fc] tabular-nums">
+                          %{Math.round(thisPct)}
+                        </span>
+                      ) : pcG?.is_running ? (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#0c2214]/90 border border-[#22c55e]/50 text-[9.5px] font-bold text-[#86efac]">
+                          Çalışıyor
+                        </span>
+                      ) : pcG?.update_available ? (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#2a1c08]/90 border border-[#f59e0b]/60 text-[9.5px] font-bold text-[#fcd34d]">
+                          Güncelleme
+                        </span>
+                      ) : pcG?.is_installed ? (
+                        <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.16] text-[9.5px] font-semibold text-[#d6dae8]">
+                          PC&apos;de Kurulu
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
+                      <div className="text-[12px] font-semibold text-white truncate">
+                        {g.title}
+                      </div>
+
+                      {remotePc?.paired && (
+                        <div>
+                          {isDlThis && remoteActiveDl ? (
+                            <div className="space-y-1.5">
+                              <div className="w-full h-1.5 rounded-full bg-white/[0.1] overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-[#38bdf8]"
+                                  style={{ width: `${Math.max(thisPct, 3)}%` }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                disabled={remoteCmdBusy !== null}
+                                onClick={() =>
+                                  void handleRemoteCommand(
+                                    remoteActiveDl.is_paused ? "resume" : "pause",
+                                    {
+                                      action: remoteActiveDl.is_paused
+                                        ? "resume"
+                                        : "pause",
+                                    }
+                                  )
+                                }
+                                className="w-full h-7.5 rounded-[7px] bg-[#38bdf8]/15 border border-[#38bdf8]/35 text-[#7dd3fc] text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                              >
+                                {remoteActiveDl.is_paused ? (
+                                  <>
+                                    <Play className="w-3 h-3 fill-current" />
+                                    Devam Et
+                                  </>
+                                ) : (
+                                  <>
+                                    <Pause className="w-3 h-3" />
+                                    Duraklat
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          ) : pcG?.update_available ? (
+                            <button
+                              type="button"
+                              disabled={!canTriggerRemote}
+                              onClick={() =>
+                                void handleRemoteCommand(busyKey, {
+                                  action: "install_or_update",
+                                  appName: g.app_name,
+                                  namespace: g.namespace,
+                                  catalogItemId: g.catalog_item_id,
+                                  title: g.title,
+                                })
+                              }
+                              className="w-full h-7.5 rounded-[7px] bg-[#f59e0b] active:bg-[#fbbf24] disabled:opacity-45 text-[#141008] text-[11px] font-bold inline-flex items-center justify-center gap-1"
+                            >
+                              {remoteCmdBusy === busyKey ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3" />
+                              )}
+                              PC&apos;de Güncelle
+                            </button>
+                          ) : pcG?.is_installed ? (
+                            <div className="text-[10.5px] text-[#7f869c] tabular-nums truncate">
+                              Hazır
+                              {pcG.install_size > 0
+                                ? ` · ${formatBytes(pcG.install_size)}`
+                                : ""}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canTriggerRemote}
+                              onClick={() =>
+                                void handleRemoteCommand(busyKey, {
+                                  action: "install_or_update",
+                                  appName: g.app_name,
+                                  namespace: g.namespace,
+                                  catalogItemId: g.catalog_item_id,
+                                  title: g.title,
+                                })
+                              }
+                              className="w-full h-7.5 rounded-[7px] bg-white/[0.08] active:bg-white/[0.16] disabled:opacity-40 border border-white/[0.1] text-[#f4f5f8] text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                            >
+                              {remoteCmdBusy === busyKey ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Download className="w-3 h-3 text-[#7dd3fc]" />
+                              )}
+                              PC&apos;ye İndir
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -1615,6 +2311,101 @@ export default function MobileApp() {
               </div>
             </div>
 
+            {/* Remote PC Pairing Management Card */}
+            <div className="px-4">
+              <div className="rounded-[13px] bg-[#131722] border border-white/[0.09] p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Monitor className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                    <div className="text-[13px] font-semibold text-white truncate">
+                      PC Eşleştirme (Uzaktan İndirme)
+                    </div>
+                  </div>
+                  {remotePc?.paired && (
+                    <span
+                      className={`px-2 py-0.5 rounded-[5px] text-[10px] font-bold shrink-0 inline-flex items-center gap-1 ${
+                        remotePc.online
+                          ? "bg-[#22c55e]/15 text-[#86efac]"
+                          : "bg-white/[0.07] text-[#8d93a8]"
+                      }`}
+                    >
+                      {remotePc.transport === "lan" ? (
+                        <Wifi className="w-2.5 h-2.5" />
+                      ) : (
+                        <Radio className="w-2.5 h-2.5" />
+                      )}
+                      {remotePc.online
+                        ? remotePc.transport === "lan"
+                          ? "LAN"
+                          : "İnternet"
+                        : "Çevrimdışı"}
+                    </span>
+                  )}
+                </div>
+
+                {remotePc?.paired ? (
+                  <>
+                    <div className="text-[11.5px] text-[#98a2ba] space-y-0.5">
+                      <div>
+                        Eşli PC:{" "}
+                        <strong className="text-white">
+                          {remotePc.state?.pc_name ??
+                            remotePc.paired_pc?.pc_name ??
+                            "PC"}
+                        </strong>
+                      </div>
+                      {remotePc.state?.active_account_name && (
+                        <div>
+                          PC Aktif Hesap:{" "}
+                          <strong className="text-[#e4e6ef]">
+                            {remotePc.state.active_account_name}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPairModalOpen(true)}
+                        className="flex-1 h-8.5 rounded-[8px] bg-white/[0.08] active:bg-white/[0.15] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <QrCode className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                        Yeniden Eşle
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.remoteUnpairPc();
+                          setRemotePc(null);
+                          notify("info", "PC eşleşmesi kaldırıldı");
+                        }}
+                        className="h-8.5 px-3 rounded-[8px] bg-[#ef4444]/12 active:bg-[#ef4444]/22 border border-[#ef4444]/30 text-[#fca5a5] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                      >
+                        <Unlink className="w-3.5 h-3.5" />
+                        Ayır
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-[11.5px] text-[#8d96ad] leading-snug">
+                      PC&apos;deki QR kodu okutarak aynı ağda LAN, dışarıdayken
+                      şifreli internet rölesi üzerinden uzaktan oyun indirebilir
+                      ve indirme hızını canlı takip edebilirsin.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPairModalOpen(true)}
+                      className="w-full h-9 rounded-[9px] bg-[#f4f5f8] active:bg-white text-[#0b0c10] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <QrCode className="w-4 h-4" />
+                      QR ile PC Eşle
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="px-4">
               <button
                 type="button"
@@ -1633,6 +2424,7 @@ export default function MobileApp() {
               </button>
             </div>
             <SettingsPage
+            isMobile={true}
             settings={settings}
             appVersion={appVersion}
             appUpdate={null}
@@ -1910,7 +2702,7 @@ export default function MobileApp() {
               { id: "fortnite" as MobileTab, label: "Fortnite Merkezi", desc: "STW, Winterfest, Ban & Özel Durum", emblem: <FortniteMarkEmblem className="w-[18px] h-[18px]" /> },
               { id: "stw" as MobileTab, label: "STW Harita Uyarıları", desc: "Canlı V-Papel veren görevler", emblem: <StormAlertEmblem className="w-[18px] h-[18px]" /> },
               { id: "free" as MobileTab, label: "Ücretsiz Oyunlar", desc: "Tek tıkla veya tüm hesaplara ekle", emblem: <Gift className="w-[18px] h-[18px]" /> },
-              { id: "library" as MobileTab, label: "Epic Kütüphane", desc: "Tüm oyunların 2D listesi", emblem: <LayoutGrid className="w-[18px] h-[18px]" /> },
+              { id: "library" as MobileTab, label: "Epic Kütüphane & PC", desc: "Uzaktan PC indir, güncelle ve izle", emblem: <LayoutGrid className="w-[18px] h-[18px]" /> },
               { id: "drops" as MobileTab, label: "Twitch Drops Miner", desc: "Ekran kilitliyken arka planda kas", emblem: <TwitchGlitchEmblem className="w-[18px] h-[18px]" /> },
               { id: "accounts" as MobileTab, label: "Hesap Yönetimi", desc: "Epic hesapları ve token araçları", emblem: <Users className="w-[18px] h-[18px]" /> },
               { id: "settings" as MobileTab, label: "Ayarlar & Pil", desc: "Bildirimler, arka plan & konsol", emblem: <Settings className="w-[18px] h-[18px]" /> },
@@ -2012,6 +2804,24 @@ export default function MobileApp() {
         open={addTwitchAccountOpen}
         onClose={() => setAddTwitchAccountOpen(false)}
         onAccountAdded={handleTwitchAccountAdded}
+      />
+
+      {/* Remote PC QR Pairing Modal */}
+      <RemotePcPairModal
+        open={pairModalOpen}
+        onClose={() => setPairModalOpen(false)}
+        onPaired={(resp) => {
+          setRemotePc(resp);
+          notify(
+            "success",
+            `${resp.state?.pc_name ?? resp.paired_pc?.pc_name ?? "PC"} eşleştirildi`,
+            resp.online
+              ? resp.transport === "lan"
+                ? "Aynı Wi-Fi üzerinden anlık LAN bağlantısı kuruldu"
+                : "Şifreli internet rölesi üzerinden bağlantı kuruldu"
+              : "Eşleşme kaydedildi; PC açık olduğunda otomatik bağlanır"
+          );
+        }}
       />
     </div>
   );

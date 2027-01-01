@@ -319,6 +319,9 @@ pub struct LauncherSettings {
     /// How Epic free game checkout opens: `"popup"` (in-app mini window, default) or `"browser"`.
     #[serde(default = "default_free_game_claim_mode")]
     pub free_game_claim_mode: String,
+    /// Show Windows / Android notifications and flash taskbar when a new Epic Social DM arrives.
+    #[serde(default = "default_true")]
+    pub social_dm_notifications: bool,
     /// Show a custom status text (e.g., "Nexus Launcher") on the launcher's Epic `_` presence while idle.
     /// Off by default so the account shows clean `Çevrimiçi` / `Uzakta` status.
     #[serde(default)]
@@ -478,6 +481,7 @@ impl Default for LauncherSettings {
             enable_eglv2_install_api: false,
             twitch_drop_windows_notifications: true,
             twitch_drop_notify_only_in_background: true,
+            social_dm_notifications: true,
             free_game_claim_mode: default_free_game_claim_mode(),
             epic_presence_custom_enabled: false,
             epic_presence_custom_text: default_epic_presence_custom_text(),

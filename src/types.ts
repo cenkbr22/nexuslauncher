@@ -339,6 +339,7 @@ export interface LauncherSettings {
   enable_eglv2_install_api?: boolean;
   twitch_drop_windows_notifications?: boolean;
   twitch_drop_notify_only_in_background?: boolean;
+  social_dm_notifications?: boolean;
   free_game_claim_mode?: "popup" | "browser";
   epic_presence_custom_enabled?: boolean;
   epic_presence_custom_text?: string;
@@ -1330,4 +1331,67 @@ export interface CatalogEmoteItem {
   rarity_color: string;
   rarity_rank: number;
   icon_url: string;
+}
+
+// ── Remote PC Download Control Types (Encrypted LAN + ntfy.sh Relay) ─────────
+
+export interface RemoteHostStatus {
+  enabled: boolean;
+  pc_name: string;
+  lan_ip: string | null;
+  port: number;
+  lan_addr: string;
+  lan_running: boolean;
+  relay_connected: boolean;
+  pairing_uri: string;
+  last_command_at: string | null;
+}
+
+export interface RemotePairedPcSummary {
+  pc_name: string;
+  lan_addr: string;
+  paired_at: string;
+}
+
+export interface RemotePcGameState {
+  app_name: string;
+  namespace: string;
+  catalog_item_id: string;
+  title: string;
+  is_installed: boolean;
+  update_available: boolean;
+  installed_version: string | null;
+  remote_version: string | null;
+  install_size: number;
+  is_running: boolean;
+  third_party_provider: string | null;
+}
+
+export interface RemotePcState {
+  pc_name: string;
+  app_version: string;
+  updated_at_ms: number;
+  active_account_id: string | null;
+  active_account_name: string | null;
+  linked_account_ids: string[];
+  default_install_dir: string;
+  free_disk_bytes: number | null;
+  active_download: DownloadProgressEvent | null;
+  games: RemotePcGameState[];
+}
+
+export interface RemotePcStateResponse {
+  paired: boolean;
+  paired_pc: RemotePairedPcSummary | null;
+  online: boolean;
+  transport: "lan" | "relay" | "offline" | string;
+  state: RemotePcState | null;
+  error: string | null;
+}
+
+export interface RemoteCommandResult {
+  req_id: string;
+  ok: boolean;
+  message: string;
+  state: RemotePcState | null;
 }

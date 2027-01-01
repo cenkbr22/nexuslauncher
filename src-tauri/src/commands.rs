@@ -13,6 +13,9 @@ use crate::diagnostics::{
     MemoryStats,
 };
 use crate::discord_rpc::{DiscordRpcController, DiscordRpcStatus, DISCORD_APP_ID};
+use crate::remote_control::{
+    self, RemoteCommandResult, RemoteControlManager, RemoteHostStatus, RemotePcStateResponse,
+};
 use crate::updater::{self, AppUpdateInfo, CURRENT_APP_VERSION};
 use crate::viewer3d::{Viewer3DManager, Viewer3DStatus};
 
@@ -110,6 +113,8 @@ pub struct AppState {
     pub fortnite_presence: Arc<FortnitePresenceManager>,
     /// Native EGLv2 Social Chat & Realtime Epic Connect manager.
     pub social_chat: Arc<SocialConnectManager>,
+    /// Encrypted LAN + ntfy.sh Remote PC Download Control manager (Host on PC, Client on Mobile).
+    pub remote_control: Arc<RemoteControlManager>,
 }
 
 impl AppState {
@@ -149,6 +154,7 @@ impl AppState {
         let twitch_drops = TwitchDropsManager::initialize(storage.base_dir.clone());
         let viewer3d = Arc::new(Viewer3DManager::new(&storage.base_dir));
         let fortnite_caches = Arc::new(FortniteCaches::with_cache_dir(storage.base_dir.clone()));
+        let remote_control = Arc::new(RemoteControlManager::initialize(&storage.base_dir));
         Ok(Self {
             http: build_http_client(),
             cdn_http,
@@ -177,6 +183,7 @@ impl AppState {
             viewer3d,
             fortnite_presence: Arc::new(FortnitePresenceManager::new()),
             social_chat: Arc::new(SocialConnectManager::new()),
+            remote_control,
         })
     }
 
@@ -232,7 +239,7 @@ impl AppState {
             .collect()
     }
 
-    fn resolve_target_account_id(
+    pub(crate) fn resolve_target_account_id(
         vault: &AccountVaultData,
         requested: Option<String>,
     ) -> Result<String> {
@@ -369,6 +376,7 @@ pub async fn switch_account(
     // Clear stale previous account snapshot and refresh new active account stats for Discord RPC
     *state.discord_fn_snapshot.lock() = None;
     state.discord_rpc.bump();
+    state.remote_control.notify_state_changed(true);
     let app_clone = app.clone();
     tokio::spawn(async move {
         let _ = refresh_active_discord_fortnite_snapshot(&app_clone).await;
@@ -1809,6 +1817,7 @@ fn spawn_download_job(
     let detected_updates_ref = state.detected_remote_versions.clone();
     let install_api_ref = state.install_api_handle.clone();
     let discord_rpc_ref = state.discord_rpc.clone();
+    let remote_ctrl_ref = state.remote_control.clone();
     let app_clone = app.clone();
 
     let app_name_c = app_name.clone();
@@ -1841,6 +1850,7 @@ fn spawn_download_job(
         *latest_ev_ref.lock() = Some(initial_ev.clone());
         let _ = app_clone.emit("download-progress", initial_ev);
         discord_rpc_ref.bump();
+        remote_ctrl_ref.notify_state_changed(true);
 
         let tag_set: HashSet<String> = selected_tags.iter().cloned().collect();
         let old_manifest = load_local_installed_manifest(&storage, &app_name_c, &install_path);
@@ -1982,6 +1992,7 @@ fn spawn_download_job(
                 let _ = app_clone.emit("download-progress", pre_ev);
 
                 let latest_ref_inner = latest_ev_ref.clone();
+                let remote_ctrl_inner = remote_ctrl_ref.clone();
                 let app_emit = app_clone.clone();
                 let res = execute_delta_plan(
                     &cdn_http,
@@ -1999,8 +2010,13 @@ fn spawn_download_job(
                     Some((orig_dl, orig_wr, orig_files)),
                     &ctrl,
                     |ev| {
+                        let urgent = matches!(
+                            ev.phase.as_str(),
+                            "paused" | "completed" | "failed" | "cancelled"
+                        );
                         *latest_ref_inner.lock() = Some(ev.clone());
                         let _ = app_emit.emit("download-progress", ev);
+                        remote_ctrl_inner.notify_state_changed(urgent);
                     },
                 )
                 .await;
@@ -2163,6 +2179,7 @@ fn spawn_download_job(
 
         *active_ctrl_ref.lock() = None;
         discord_rpc_ref.bump();
+        remote_ctrl_ref.notify_state_changed(true);
 
         // If another installed game also had an update waiting in line, kick off a follow-up check
         // right away instead of making the user wait for the next 90-second background tick.
@@ -2755,6 +2772,7 @@ pub async fn pause_download(state: State<'_, AppState>) -> Result<()> {
         ev.phase = "paused".into();
     }
     state.discord_rpc.bump();
+    state.remote_control.notify_state_changed(true);
     Ok(())
 }
 
@@ -2768,6 +2786,7 @@ pub async fn resume_download(state: State<'_, AppState>) -> Result<()> {
         ev.phase = "downloading".into();
     }
     state.discord_rpc.bump();
+    state.remote_control.notify_state_changed(true);
     Ok(())
 }
 
@@ -2779,6 +2798,7 @@ pub async fn cancel_download(state: State<'_, AppState>) -> Result<()> {
     }
     state.storage.clear_pending_download();
     state.discord_rpc.bump();
+    state.remote_control.notify_state_changed(true);
     Ok(())
 }
 
@@ -3234,6 +3254,7 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<LauncherSettings
 
 #[tauri::command]
 pub async fn save_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut settings: LauncherSettings,
 ) -> Result<LauncherSettings> {
@@ -3250,6 +3271,10 @@ pub async fn save_settings(
     }
     if settings.auto_update_fortnite {
         state.auto_update_attempted.lock().clear();
+    }
+    if !settings.social_dm_notifications {
+        state.social_chat.clear_all_unread_dms();
+        crate::windows_notify::set_taskbar_flash(&app, false);
     }
     *state.settings.lock() = settings.clone();
     state.social_chat.set_presence_label(
@@ -3639,6 +3664,31 @@ pub fn social_get_connection_state(state: State<'_, AppState>) -> SocialConnecti
 }
 
 #[tauri::command]
+pub fn social_set_active_chat(
+    #[allow(unused_variables)] app: AppHandle,
+    state: State<'_, AppState>,
+    conversation_id: Option<String>,
+) {
+    state.social_chat.set_active_chat_conv(conversation_id.clone());
+    #[cfg(windows)]
+    if let Some(ref cid) = conversation_id {
+        use tauri::Manager;
+        if !cid.trim().is_empty() {
+            let focused = app
+                .get_webview_window("main")
+                .and_then(|w| w.is_focused().ok())
+                .unwrap_or(false);
+            if focused {
+                crate::windows_notify::dismiss_dm_toast(cid);
+                if state.social_chat.mark_dm_read(cid) {
+                    crate::windows_notify::set_taskbar_flash(&app, false);
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
 pub async fn social_get_summary(
     state: State<'_, AppState>,
     account_id: Option<String>,
@@ -3731,6 +3781,7 @@ pub async fn social_send_message(
 
 #[tauri::command]
 pub async fn social_mark_read(
+    app: AppHandle,
     state: State<'_, AppState>,
     account_id: Option<String>,
     conversation_id: String,
@@ -3746,6 +3797,10 @@ pub async fn social_mark_read(
     )
     .await;
     state.commit_account(target_id, acc).await;
+    crate::windows_notify::dismiss_dm_toast(&conversation_id);
+    if state.social_chat.mark_dm_read(&conversation_id) {
+        crate::windows_notify::set_taskbar_flash(&app, false);
+    }
     res
 }
 
@@ -5745,6 +5800,251 @@ pub async fn send_mobile_notification(
 pub async fn open_battery_optimization_settings() -> Result<()> {
     crate::android_notify::request_open_battery_settings();
     Ok(())
+}
+
+// ── Remote PC Download Control Commands (Encrypted LAN + ntfy.sh) ────────────
+
+#[cfg(not(mobile))]
+fn sanitize_install_folder_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "EpicGame".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Starts a fresh install or delta update on PC triggered remotely from a paired mobile device.
+#[cfg(not(mobile))]
+pub async fn remote_start_install_or_update(
+    app: &AppHandle,
+    state: &AppState,
+    app_name: String,
+    namespace_hint: Option<String>,
+    catalog_item_id_hint: Option<String>,
+    title_hint: Option<String>,
+) -> Result<String> {
+    {
+        let guard = state.active_download_ctrl.lock();
+        if let Some((ref active_app, _)) = *guard {
+            return Err(LauncherError::Download(format!(
+                "PC'de zaten aktif bir indirme var ({active_app}). Önce onu tamamlayın veya duraklatıp iptal edin."
+            )));
+        }
+    }
+
+    let settings_snap = state.settings.lock().clone();
+    let installed_snap = state.installed.lock().clone();
+    let all_installed = library::collect_all_installed_games(&installed_snap, &settings_snap);
+
+    let existing_installed = all_installed
+        .values()
+        .find(|g| g.app_name.eq_ignore_ascii_case(&app_name))
+        .cloned();
+
+    let cached_lib_match = {
+        let cache = state.library_cache.lock();
+        cache
+            .values()
+            .flat_map(|list| list.iter())
+            .find(|g| g.app_name.eq_ignore_ascii_case(&app_name))
+            .cloned()
+    };
+
+    let (eff_app_name, namespace, catalog_item_id, title, install_dir, prev_tags, is_update) =
+        if let Some(inst) = existing_installed {
+            (
+                inst.app_name.clone(),
+                if inst.namespace.is_empty() {
+                    namespace_hint.unwrap_or_default()
+                } else {
+                    inst.namespace.clone()
+                },
+                if inst.catalog_item_id.is_empty() {
+                    catalog_item_id_hint.unwrap_or_default()
+                } else {
+                    inst.catalog_item_id.clone()
+                },
+                if inst.title.is_empty() {
+                    title_hint.unwrap_or_else(|| inst.app_name.clone())
+                } else {
+                    inst.title.clone()
+                },
+                inst.install_location.clone(),
+                if inst.install_tags.is_empty() {
+                    None
+                } else {
+                    Some(inst.install_tags.clone())
+                },
+                true,
+            )
+        } else {
+            let eff_app = cached_lib_match
+                .as_ref()
+                .map(|g| g.app_name.clone())
+                .unwrap_or_else(|| app_name.clone());
+            let ns = cached_lib_match
+                .as_ref()
+                .map(|g| g.namespace.clone())
+                .or(namespace_hint)
+                .unwrap_or_default();
+            let cid = cached_lib_match
+                .as_ref()
+                .map(|g| g.catalog_item_id.clone())
+                .or(catalog_item_id_hint)
+                .unwrap_or_default();
+            let t = cached_lib_match
+                .as_ref()
+                .map(|g| g.title.clone())
+                .or(title_hint)
+                .unwrap_or_else(|| eff_app.clone());
+
+            let base_dir = if crate::storage::can_write_to_dir(Path::new(&settings_snap.default_install_dir)) {
+                PathBuf::from(&settings_snap.default_install_dir)
+            } else {
+                PathBuf::from(crate::storage::preferred_default_install_dir())
+            };
+            let folder_name = if eff_app.eq_ignore_ascii_case("Fortnite") {
+                "Fortnite".to_string()
+            } else {
+                sanitize_install_folder_name(&t)
+            };
+            let full_dir = base_dir.join(folder_name).to_string_lossy().to_string();
+            (eff_app, ns, cid, t, full_dir, None, false)
+        };
+
+    if namespace.trim().is_empty() || catalog_item_id.trim().is_empty() {
+        return Err(LauncherError::Download(
+            "Oyun kataloğu bilgisi (namespace/catalog_item_id) eksik; önce PC kütüphanesini yenileyin."
+                .into(),
+        ));
+    }
+
+    if !crate::storage::can_write_to_dir(Path::new(&install_dir)) {
+        return Err(LauncherError::Download(format!(
+            "PC kurulum klasörüne yazma izni yok ({install_dir}). PC Ayarlarından yazılabilir bir varsayılan klasör seçin."
+        )));
+    }
+
+    let bundle =
+        fetch_remote_manifest_any_account(state, &namespace, &catalog_item_id, &eff_app_name)
+            .await?;
+
+    let install_path = Path::new(&install_dir);
+    let (_, resolved_tags_set) = crate::epic::sdl::build_and_resolve_sdl(
+        &state.http,
+        &eff_app_name,
+        &bundle.manifest,
+        bundle.sd_meta.as_ref(),
+        if is_update { Some(install_path) } else { None },
+        prev_tags.as_deref(),
+        None,
+    )
+    .await;
+    let mut selected_tags: Vec<String> = resolved_tags_set.into_iter().collect();
+    selected_tags.sort();
+
+    state
+        .manifest_bundle_cache
+        .lock()
+        .await
+        .insert(eff_app_name.clone(), bundle.clone());
+
+    spawn_download_job(
+        app.clone(),
+        state,
+        bundle,
+        namespace,
+        catalog_item_id,
+        eff_app_name,
+        title.clone(),
+        install_dir,
+        selected_tags,
+        None,
+        None,
+        false,
+        !is_update,
+    )?;
+
+    if is_update {
+        Ok(format!("{title} için PC güncellemesi başlatıldı."))
+    } else {
+        Ok(format!("{title} PC'ye indiriliyor."))
+    }
+}
+
+#[tauri::command]
+pub fn remote_get_host_status(state: State<'_, AppState>) -> RemoteHostStatus {
+    state.remote_control.host_status()
+}
+
+#[tauri::command]
+pub fn remote_set_host_enabled(state: State<'_, AppState>, enabled: bool) -> RemoteHostStatus {
+    state.remote_control.set_host_enabled(enabled)
+}
+
+#[tauri::command]
+pub fn remote_regenerate_host_secret(state: State<'_, AppState>) -> RemoteHostStatus {
+    state.remote_control.regenerate_host_secret()
+}
+
+#[tauri::command]
+pub async fn remote_pair_pc(
+    state: State<'_, AppState>,
+    pairing_uri: String,
+) -> Result<RemotePcStateResponse> {
+    let cfg = remote_control::parse_pairing_uri(&pairing_uri)?;
+    state.remote_control.save_paired_pc(cfg);
+    let resp = remote_control::fetch_paired_pc_state(&state.http, &state.remote_control, true).await;
+    Ok(resp)
+}
+
+#[tauri::command]
+pub fn remote_unpair_pc(state: State<'_, AppState>) {
+    state.remote_control.clear_paired_pc();
+}
+
+#[tauri::command]
+pub async fn remote_fetch_pc_state(
+    state: State<'_, AppState>,
+    force_sync: Option<bool>,
+) -> Result<RemotePcStateResponse> {
+    let resp = remote_control::fetch_paired_pc_state(
+        &state.http,
+        &state.remote_control,
+        force_sync.unwrap_or(false),
+    )
+    .await;
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn remote_send_pc_command(
+    state: State<'_, AppState>,
+    action: String,
+    app_name: Option<String>,
+    namespace: Option<String>,
+    catalog_item_id: Option<String>,
+    title: Option<String>,
+) -> Result<RemoteCommandResult> {
+    remote_control::send_paired_pc_command(
+        &state.http,
+        &state.remote_control,
+        action,
+        app_name,
+        namespace,
+        catalog_item_id,
+        title,
+    )
+    .await
 }
 
 #[cfg(test)]

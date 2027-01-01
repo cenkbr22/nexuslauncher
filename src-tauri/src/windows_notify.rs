@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::twitch::miner::TwitchDropClaimedEvent;
 
@@ -245,7 +246,7 @@ fn show_windows_toast_blocking(
             .text1("Drop Alındı")
             .text2(&item_name)
             .text3(&details)
-            .duration(ToastDuration::Long)
+            .duration(ToastDuration::Short)
             .audio(Audio::new(Sound::Default));
 
         if let Some(ref p) = image_path {
@@ -268,6 +269,268 @@ fn show_windows_toast_blocking(
     fallback
         .show(&toast_fb)
         .map_err(|e| format!("Windows bildirimi gösterilemedi: {e}"))
+}
+
+// ── Windows Taskbar Flash (Win32 FlashWindowEx) & Social DM Toast ────────────
+
+/// Starts or stops continuous Windows taskbar flashing on the window's owning Win32 GUI
+/// main thread until explicitly cleared.
+#[cfg(windows)]
+pub fn set_taskbar_flash(app: &AppHandle, active: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FlashWindowEx, FLASHWINFO, FLASHW_ALL, FLASHW_STOP, FLASHW_TIMER,
+    };
+
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = h.get_webview_window("main") else {
+            return;
+        };
+        if active {
+            if !win.is_visible().unwrap_or(false) {
+                return;
+            }
+            if let Ok(raw_hwnd) = win.hwnd() {
+                let mut info = FLASHWINFO {
+                    cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                    hwnd: raw_hwnd.0 as _,
+                    dwFlags: FLASHW_ALL | FLASHW_TIMER,
+                    uCount: u32::MAX,
+                    dwTimeout: 0,
+                };
+                unsafe {
+                    FlashWindowEx(&mut info);
+                }
+            }
+        } else {
+            let _ = win.request_user_attention(None);
+            if let Ok(raw_hwnd) = win.hwnd() {
+                let mut info = FLASHWINFO {
+                    cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                    hwnd: raw_hwnd.0 as _,
+                    dwFlags: FLASHW_STOP,
+                    uCount: 0,
+                    dwTimeout: 0,
+                };
+                unsafe {
+                    FlashWindowEx(&mut info);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_taskbar_flash(_app: &AppHandle, _active: bool) {}
+
+pub fn dm_toast_tag(conv_id: &str) -> String {
+    let hash = hex::encode(Sha256::digest(conv_id.as_bytes()));
+    format!("dm_{}", &hash[..12])
+}
+
+/// Removes any active Windows Action Center DM toast for the given conversation.
+#[cfg(windows)]
+pub fn dismiss_dm_toast(conv_id: &str) {
+    let tag = dm_toast_tag(conv_id);
+    std::thread::spawn(move || {
+        let mgr = winrt_toast_reborn::ToastManager::new(NEXUS_TOAST_AUMID);
+        let _ = mgr.remove_grouped_tag("social_dm", &tag);
+    });
+}
+
+#[cfg(not(windows))]
+pub fn dismiss_dm_toast(_conv_id: &str) {}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SocialOpenChatEvent {
+    pub conversation_id: String,
+    pub peer_id: String,
+    pub sender_name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// Shows a native Windows 10/11 DM Toast notification with the friend's circular Fortnite avatar,
+/// inline quick-reply input, and click-to-open-chat activation.
+pub async fn show_dm_windows_notification(
+    app: AppHandle,
+    http: &reqwest::Client,
+    storage_dir: &Path,
+    account_id: String,
+    conv_id: String,
+    peer_id: String,
+    sender_name: String,
+    message_text: String,
+    avatar_url: Option<String>,
+) -> std::result::Result<(), String> {
+    let fallback_icon = ensure_windows_toast_registered(storage_dir);
+    let avatar_img = if let Some(ref url) = avatar_url {
+        download_toast_image(http, storage_dir, url).await
+    } else {
+        None
+    };
+    let image_path = avatar_img.or(fallback_icon);
+
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(move || {
+            show_dm_toast_blocking(
+                app,
+                image_path,
+                account_id,
+                conv_id,
+                peer_id,
+                sender_name,
+                message_text,
+                avatar_url,
+            )
+        })
+        .await
+        .map_err(|e| format!("DM bildirim görevi hatası: {e}"))?
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (
+            app,
+            image_path,
+            account_id,
+            conv_id,
+            peer_id,
+            sender_name,
+            message_text,
+            avatar_url,
+        );
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn show_dm_toast_blocking(
+    app: AppHandle,
+    image_path: Option<PathBuf>,
+    account_id: String,
+    conv_id: String,
+    peer_id: String,
+    sender_name: String,
+    message_text: String,
+    avatar_url: Option<String>,
+) -> std::result::Result<(), String> {
+    use winrt_toast_reborn::content::action::Action;
+    use winrt_toast_reborn::content::audio::Sound;
+    use winrt_toast_reborn::content::image::{ImageHintCrop, ImagePlacement};
+    use winrt_toast_reborn::content::input::{Input, InputType};
+    use winrt_toast_reborn::{Audio, Image, Toast, ToastDuration, ToastManager};
+
+    let tag = dm_toast_tag(&conv_id);
+    let preview: String = message_text.chars().take(240).collect();
+
+    let build_toast = || {
+        let mut toast = Toast::new();
+        toast
+            .text1(&sender_name)
+            .text2(&preview)
+            .tag(&tag)
+            .group("social_dm")
+            .launch("open")
+            .duration(ToastDuration::Short)
+            .audio(Audio::new(Sound::IM))
+            .input(Input::new("reply", InputType::Text).with_placeholder("Hızlı yanıt yaz..."))
+            .action(Action::new("Yanıtla", "reply", "reply").with_input_id("reply"));
+
+        if let Some(ref p) = image_path {
+            if let Ok(img) = Image::new_local(p) {
+                toast.image(
+                    1,
+                    img.with_placement(ImagePlacement::AppLogoOverride)
+                        .with_hint_crop(ImageHintCrop::Circle),
+                );
+            }
+        }
+        toast
+    };
+
+    let make_manager = |aum_id: &str| {
+        let app_act = app.clone();
+        let acc_act = account_id.clone();
+        let conv_act = conv_id.clone();
+        let peer_act = peer_id.clone();
+        let name_act = sender_name.clone();
+        let av_act = avatar_url.clone();
+
+        ToastManager::new(aum_id).on_activated(Some("reply"), move |action_opt| {
+            if let Some(act) = action_opt {
+                if act.arg == "reply" {
+                    if let Some(reply_text) = act
+                        .values
+                        .get("reply")
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                    {
+                        let h = app_act.clone();
+                        let a = acc_act.clone();
+                        let c = conv_act.clone();
+                        let p = peer_act.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let st = h.state::<crate::commands::AppState>();
+                            if let Ok((tid, mut acc)) = st.checkout_account(Some(a)).await {
+                                if let Ok(sent) = crate::epic::social::send_signed_message(
+                                    &st.http,
+                                    &st.social_chat,
+                                    &mut acc,
+                                    Some(&c),
+                                    Some(&p),
+                                    &reply_text,
+                                )
+                                .await
+                                {
+                                    let _ = crate::epic::social::mark_conversation_read(
+                                        &st.http,
+                                        &st.social_chat,
+                                        &mut acc,
+                                        &sent.conversation_id,
+                                        &sent.message.msg_id,
+                                    )
+                                    .await;
+                                    let _ = h.emit("social:new-message", sent.message);
+                                }
+                                st.commit_account(tid, acc).await;
+                            }
+                            if st.social_chat.mark_dm_read(&c) {
+                                set_taskbar_flash(&h, false);
+                            }
+                        });
+                        return;
+                    }
+                }
+            }
+
+            // Clicking the toast opens Nexus Launcher and jumps straight into the friend's chat
+            let h_open = app_act.clone();
+            let ev = SocialOpenChatEvent {
+                conversation_id: conv_act.clone(),
+                peer_id: peer_act.clone(),
+                sender_name: name_act.clone(),
+                avatar_url: av_act.clone(),
+            };
+            let _ = app_act.run_on_main_thread(move || {
+                crate::reveal_main_window(&h_open);
+                let _ = h_open.emit("social:open-chat", ev);
+            });
+        })
+    };
+
+    let primary = make_manager(NEXUS_TOAST_AUMID);
+    let toast = build_toast();
+    if primary.show(&toast).is_ok() {
+        return Ok(());
+    }
+
+    let fallback = make_manager(ToastManager::POWERSHELL_AUM_ID);
+    let toast_fb = build_toast();
+    fallback
+        .show(&toast_fb)
+        .map_err(|e| format!("Windows DM bildirimi gösterilemedi: {e}"))
 }
 
 #[cfg(test)]

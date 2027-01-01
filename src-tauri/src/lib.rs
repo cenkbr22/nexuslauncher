@@ -4,6 +4,7 @@ pub mod diagnostics;
 pub mod discord_rpc;
 pub mod epic;
 pub mod error;
+pub mod remote_control;
 pub mod storage;
 pub mod twitch;
 pub mod updater;
@@ -166,7 +167,7 @@ pub fn run_cli_launch(app_name: &str) -> bool {
 }
 
 #[cfg(not(mobile))]
-fn reveal_main_window(app: &tauri::AppHandle) {
+pub(crate) fn reveal_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -536,6 +537,10 @@ pub fn run_with_options(start_minimized: bool) {
             tauri::async_runtime::spawn(async move {
                 twitch_mgr.startup_resume_all().await;
             });
+            // Start encrypted LAN + ntfy.sh remote PC download control host
+            app.state::<AppState>()
+                .remote_control
+                .start_host_services(app.handle().clone());
             // Auto-start Epic Connect realtime chat & DM notification socket natively at boot
             let handle_social = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -585,10 +590,12 @@ pub fn run_with_options(start_minimized: bool) {
                             resume_webview_from_tray(&w);
                         }
                     }
-                    window
-                        .state::<AppState>()
-                        .discord_rpc
-                        .set_window_visible(true);
+                    let st = window.state::<AppState>();
+                    st.discord_rpc.set_window_visible(true);
+                    // Keep taskbar blinking until the unread DM is actually opened/read
+                    if st.social_chat.has_unread_dms() {
+                        windows_notify::set_taskbar_flash(window.app_handle(), true);
+                    }
                 }
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
                     if TRAY_WEBVIEW_SUSPENDED.load(Ordering::SeqCst)
@@ -682,6 +689,7 @@ macro_rules! nexus_invoke_handler {
             commands::social_get_messages,
             commands::social_send_message,
             commands::social_mark_read,
+            commands::social_set_active_chat,
             commands::social_get_last_online,
             commands::social_get_live_presences,
             commands::social_get_initial_presences,
@@ -756,6 +764,13 @@ macro_rules! nexus_invoke_handler {
             commands::get_all_fortnite_shoes,
             commands::get_all_fortnite_backpacks,
             commands::get_all_fortnite_pickaxes,
+            commands::remote_get_host_status,
+            commands::remote_set_host_enabled,
+            commands::remote_regenerate_host_secret,
+            commands::remote_pair_pc,
+            commands::remote_unpair_pc,
+            commands::remote_fetch_pc_state,
+            commands::remote_send_pc_command,
         ]
     };
 }

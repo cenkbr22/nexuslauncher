@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   ArrowRightToLine,
+  Bell,
+  BellOff,
   Check,
   ChevronLeft,
   Loader2,
@@ -304,6 +306,8 @@ interface SocialPanelProps {
   activeAccount: AccountSummary | null;
   customStatuses: FortnitePresenceEntry[];
   cinematicTopOffset?: boolean;
+  dmNotificationsEnabled?: boolean;
+  onToggleDmNotifications?: (enabled: boolean) => void;
   onOpenCustomStatusTab: () => void;
   onNotify: (
     type: "success" | "error" | "info",
@@ -319,6 +323,8 @@ export function SocialPanel({
   activeAccount,
   customStatuses,
   cinematicTopOffset = false,
+  dmNotificationsEnabled = true,
+  onToggleDmNotifications,
   onOpenCustomStatusTab,
   onNotify,
 }: SocialPanelProps) {
@@ -410,6 +416,7 @@ export function SocialPanel({
   }, [activeAccId, onNotify]);
 
   // Reset & connect realtime Epic Connect + hydrate friends/presences when active account changes
+  const hadActiveAccRef = useRef(false);
   useEffect(() => {
     setActiveChat(null);
     setMessages([]);
@@ -417,15 +424,21 @@ export function SocialPanel({
     setFriendsData(null);
     setPresences({});
     setUnreadTotal(0);
-    setConnected(false);
     setConnError(null);
     if (!activeAccId) {
-      void api.socialConnectStop().catch(() => {});
+      setConnected(false);
+      // Only stop realtime socket if an account was previously loaded & then removed;
+      // never kill Rust's native boot connection during the initial pre-load null frame!
+      if (hadActiveAccRef.current) {
+        hadActiveAccRef.current = false;
+        void api.socialConnectStop().catch(() => {});
+      }
       return;
     }
-    void api.socialConnectStart(activeAccId).catch(() => {});
+    hadActiveAccRef.current = true;
     void api
-      .socialGetConnectionState()
+      .socialConnectStart(activeAccId)
+      .then(() => api.socialGetConnectionState())
       .then((st) => {
         if (st.account_id === activeAccId) {
           setConnected(st.connected);
@@ -514,7 +527,7 @@ export function SocialPanel({
             return [...prev, msg];
           });
           setTimeout(() => chatBottomRef.current?.scrollIntoView({ behavior: "smooth" }), 30);
-          if (msg.sender_id !== activeAccId && openRef.current) {
+          if (msg.sender_id !== activeAccId && openRef.current && document.hasFocus()) {
             void api
               .socialMarkRead(msg.conversation_id, msg.msg_id, activeAccId)
               .catch(() => {});
@@ -686,6 +699,73 @@ export function SocialPanel({
     },
     [activeAccId, onNotify]
   );
+
+  // Sync currently viewed chat conversation with Rust so incoming DM toasts & taskbar flashing
+  // only suppress when the user is actively focused on that exact chat
+  const viewedConvId = open && activeChat?.conversationId ? activeChat.conversationId : null;
+  useEffect(() => {
+    void api.socialSetActiveChat(viewedConvId).catch(() => {});
+    return () => {
+      void api.socialSetActiveChat(null).catch(() => {});
+    };
+  }, [viewedConvId]);
+
+  // When returning focus to the launcher while already viewing a chat, mark latest message read
+  // so taskbar flashing stops immediately
+  const messagesRef = useRef<SocialMessage[]>(messages);
+  messagesRef.current = messages;
+  useEffect(() => {
+    if (!open || !activeAccId || !activeChat?.conversationId) return;
+    const convId = activeChat.conversationId;
+    const handleFocus = () => {
+      const last = messagesRef.current[messagesRef.current.length - 1];
+      if (last && last.sender_id !== activeAccId) {
+        void api.socialMarkRead(convId, last.msg_id, activeAccId).catch(() => {});
+      }
+      void api.socialSetActiveChat(convId).catch(() => {});
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, [open, activeAccId, activeChat?.conversationId]);
+
+  // Open a specific conversation directly when clicking a Windows DM Toast notification
+  useEffect(() => {
+    if (!activeAccId) return;
+    let unsub: (() => void) | null = null;
+    let cancelled = false;
+    void listen<{
+      conversation_id: string;
+      peer_id: string;
+      sender_name: string;
+      avatar_url: string | null;
+    }>("social:open-chat", (ev) => {
+      const p = ev.payload;
+      if (!p?.conversation_id) return;
+      setSubTab("chats");
+      void openConversation({
+        conversation_id: p.conversation_id,
+        conv_type: "dm",
+        title: null,
+        members: [],
+        peer_account_id: p.peer_id || null,
+        peer_display_name: p.sender_name || null,
+        peer_avatar_url: p.avatar_url || null,
+        unread_count: 1,
+        is_active: true,
+        is_reportable: false,
+        last_activity_id: null,
+        date_created: null,
+        last_message: null,
+      });
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unsub = fn;
+    });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
+  }, [activeAccId, openConversation]);
 
   const handleLoadOlder = async () => {
     if (!activeAccId || !activeChat?.conversationId || !nextBefore || msgsLoading) return;
@@ -1017,7 +1097,29 @@ export function SocialPanel({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {onToggleDmNotifications && (
+            <button
+              type="button"
+              onClick={() => onToggleDmNotifications(!dmNotificationsEnabled)}
+              title={
+                dmNotificationsEnabled
+                  ? "Mesaj bildirimleri açık — kapatmak için tıkla"
+                  : "Mesaj bildirimleri kapalı — açmak için tıkla"
+              }
+              className={`w-7 h-7 rounded-[7px] flex items-center justify-center transition-colors cursor-pointer ${
+                dmNotificationsEnabled
+                  ? "hover:bg-white/[0.08] text-[#8d93a5] hover:text-white"
+                  : "bg-[#ef4444]/15 hover:bg-[#ef4444]/25 border border-[#ef4444]/30 text-[#fca5a5]"
+              }`}
+            >
+              {dmNotificationsEnabled ? (
+                <Bell className="w-3.5 h-3.5" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
           {activeAccount && (
             <button
               type="button"

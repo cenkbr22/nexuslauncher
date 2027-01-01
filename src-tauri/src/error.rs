@@ -38,6 +38,9 @@ pub enum LauncherError {
 
     #[error("Başlatma hatası: {0}")]
     Launch(String),
+
+    #[error("{0}")]
+    Remote(String),
 }
 
 pub type Result<T> = std::result::Result<T, LauncherError>;

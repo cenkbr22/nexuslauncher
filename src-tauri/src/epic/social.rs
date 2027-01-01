@@ -10,7 +10,7 @@
 //!   incoming messages, read receipts, conversation updates, and friend presence updates.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -217,6 +217,7 @@ struct CachedSocialToken {
 }
 
 struct ActiveSocialConn {
+    gen: u64,
     account_id: String,
     stop_tx: Option<oneshot::Sender<()>>,
 }
@@ -232,6 +233,9 @@ pub struct SocialConnectManager {
     presence_label: Arc<Mutex<Option<String>>>,
     presence_notify: Arc<tokio::sync::Notify>,
     active_conn: Arc<Mutex<Option<ActiveSocialConn>>>,
+    conn_gen: Arc<AtomicU64>,
+    active_chat_conv: Arc<Mutex<Option<String>>>,
+    unread_dm_convs: Arc<Mutex<HashSet<String>>>,
 }
 
 impl Default for SocialConnectManager {
@@ -255,7 +259,42 @@ impl SocialConnectManager {
             presence_label: Arc::new(Mutex::new(None)),
             presence_notify: Arc::new(tokio::sync::Notify::new()),
             active_conn: Arc::new(Mutex::new(None)),
+            conn_gen: Arc::new(AtomicU64::new(0)),
+            active_chat_conv: Arc::new(Mutex::new(None)),
+            unread_dm_convs: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    pub fn set_active_chat_conv(&self, conv_id: Option<String>) {
+        *self.active_chat_conv.lock() = conv_id.filter(|s| !s.trim().is_empty());
+    }
+
+    pub fn is_viewing_conv(&self, conv_id: &str) -> bool {
+        self.active_chat_conv
+            .lock()
+            .as_deref()
+            .is_some_and(|c| c == conv_id)
+    }
+
+    pub fn mark_dm_unread(&self, conv_id: &str) {
+        if !conv_id.is_empty() {
+            self.unread_dm_convs.lock().insert(conv_id.to_string());
+        }
+    }
+
+    /// Marks `conv_id` read and returns `true` when NO unread DMs remain.
+    pub fn mark_dm_read(&self, conv_id: &str) -> bool {
+        let mut guard = self.unread_dm_convs.lock();
+        guard.remove(conv_id);
+        guard.is_empty()
+    }
+
+    pub fn clear_all_unread_dms(&self) {
+        self.unread_dm_convs.lock().clear();
+    }
+
+    pub fn has_unread_dms(&self) -> bool {
+        !self.unread_dm_convs.lock().is_empty()
     }
 
     /// Updates the custom `activity.value` shown on Epic's `_` launcher presence connection
@@ -352,6 +391,7 @@ impl SocialConnectManager {
     }
 
     pub fn stop(&self) {
+        self.conn_gen.fetch_add(1, Ordering::SeqCst);
         if let Some(mut old) = self.active_conn.lock().take() {
             if let Some(tx) = old.stop_tx.take() {
                 let _ = tx.send(());
@@ -466,17 +506,21 @@ impl SocialConnectManager {
                 }
             }
         }
-        // Switch account cleanly: stop previous socket & clear stale presences
+        // Switch account cleanly: stop previous socket, clear stale presences & unread flash
         self.stop();
         self.presences.lock().clear();
+        self.unread_dm_convs.lock().clear();
+        crate::windows_notify::set_taskbar_flash(&app, false);
         *self.conn_state.lock() = SocialConnectionEvent {
             account_id: account_id.clone(),
             connected: false,
             error: None,
         };
 
+        let my_gen = self.conn_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
         *self.active_conn.lock() = Some(ActiveSocialConn {
+            gen: my_gen,
             account_id: account_id.clone(),
             stop_tx: Some(stop_tx),
         });
@@ -488,6 +532,7 @@ impl SocialConnectManager {
         let presence_label = self.presence_label.clone();
         let presence_notify = self.presence_notify.clone();
         let active_conn = self.active_conn.clone();
+        let conn_gen = self.conn_gen.clone();
         tokio::spawn(async move {
             run_social_connect_loop(
                 app,
@@ -501,6 +546,8 @@ impl SocialConnectManager {
                 presence_label,
                 presence_notify,
                 active_conn,
+                conn_gen,
+                my_gen,
                 stop_rx,
             )
             .await;
@@ -1685,24 +1732,103 @@ async fn hydrate_chat_and_check_new_dms(
     }
 
     for m in new_incoming {
-        dispatch_android_dm_notification(app, http, token, account_id, &m);
+        dispatch_incoming_dm_notification(app, http, token, account_id, &m);
         let _ = app.emit("social:new-message", m);
     }
 }
 
-fn dispatch_android_dm_notification(
+fn dispatch_incoming_dm_notification(
     app: &AppHandle,
     http: &reqwest::Client,
     token: &str,
     account_id: &str,
     m: &SocialMessage,
 ) {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", windows)))]
     {
         let _ = (app, http, token, account_id, m);
     }
+    #[cfg(windows)]
+    if m.sender_id != account_id && !m.body.is_empty() {
+        use tauri::Manager;
+        let st = app.state::<crate::commands::AppState>();
+        if !st.settings.lock().social_dm_notifications {
+            return;
+        }
+        let is_reading_now = app
+            .get_webview_window("main")
+            .and_then(|w| w.is_focused().ok())
+            .unwrap_or(false)
+            && st.social_chat.is_viewing_conv(&m.conversation_id);
+        if is_reading_now {
+            return;
+        }
+
+        // Flash Windows taskbar icon continuously until this conversation is read
+        st.social_chat.mark_dm_unread(&m.conversation_id);
+        crate::windows_notify::set_taskbar_flash(app, true);
+
+        let app_n = app.clone();
+        let http_n = http.clone();
+        let tok_n = token.to_string();
+        let acc_id_n = account_id.to_string();
+        let conv_n = m.conversation_id.clone();
+        let sender_n = m.sender_id.clone();
+        let text_n = m.body.clone();
+        let storage_dir = st.storage.base_dir.clone();
+
+        tokio::spawn(async move {
+            let ids_name = vec![sender_n.clone()];
+            let names = bulk_fetch_display_names(&http_n, &tok_n, &ids_name).await;
+            let display = names
+                .get(&sender_n)
+                .cloned()
+                .unwrap_or_else(|| "Arkadaş".to_string());
+            let friend_avatar = {
+                let st_inner = app_n.state::<crate::commands::AppState>();
+                if let Ok((tid, mut acc)) = st_inner.checkout_account(Some(acc_id_n.clone())).await {
+                    let av = if let Ok(av_tok) = ensure_fresh_token_checked(&http_n, &mut acc).await
+                    {
+                        bulk_fetch_avatar_urls(&http_n, &av_tok, &ids_name)
+                            .await
+                            .get(&sender_n)
+                            .cloned()
+                    } else {
+                        None
+                    };
+                    st_inner.commit_account(tid, acc).await;
+                    av
+                } else {
+                    None
+                }
+            };
+            let _ = crate::windows_notify::show_dm_windows_notification(
+                app_n,
+                &http_n,
+                &storage_dir,
+                acc_id_n,
+                conv_n,
+                sender_n,
+                display,
+                text_n,
+                friend_avatar,
+            )
+            .await;
+        });
+    }
     #[cfg(target_os = "android")]
     if m.sender_id != account_id && !m.body.is_empty() {
+        {
+            use tauri::Manager;
+            if !app
+                .state::<crate::commands::AppState>()
+                .settings
+                .lock()
+                .social_dm_notifications
+            {
+                return;
+            }
+        }
         let app_n = app.clone();
         let http_n = http.clone();
         let tok_n = token.to_string();
@@ -1765,6 +1891,8 @@ async fn run_social_connect_loop(
     presence_label: Arc<Mutex<Option<String>>>,
     presence_notify: Arc<tokio::sync::Notify>,
     active_conn: Arc<Mutex<Option<ActiveSocialConn>>>,
+    conn_gen: Arc<AtomicU64>,
+    my_gen: u64,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
     let account_id = account.account_id.clone();
@@ -1772,7 +1900,12 @@ async fn run_social_connect_loop(
     let seen_msg_ids: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let chat_seeded_once: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
 
+    let is_current = || conn_gen.load(Ordering::SeqCst) == my_gen;
+
     let emit_conn = |connected: bool, error: Option<String>| {
+        if !is_current() {
+            return;
+        }
         let ev = SocialConnectionEvent {
             account_id: account_id.clone(),
             connected,
@@ -1783,6 +1916,9 @@ async fn run_social_connect_loop(
     };
 
     loop {
+        if !is_current() || stop_rx.try_recv().is_ok() {
+            break;
+        }
         let token = match ensure_social_token_shared(
             &http,
             &mut account,
@@ -1805,6 +1941,10 @@ async fn run_social_connect_loop(
                 }
             }
         };
+
+        if !is_current() || stop_rx.try_recv().is_ok() {
+            break;
+        }
 
         let tok_enc: String = url::form_urlencoded::byte_serialize(token.as_bytes()).collect();
         let ws_url = format!(
@@ -1858,6 +1998,9 @@ async fn run_social_connect_loop(
         };
 
         let (mut ws_write, mut ws_read) = ws_stream.split();
+        if !is_current() || stop_rx.try_recv().is_ok() {
+            break;
+        }
         let connect_frame = "CONNECT\naccept-version:1.2,1.1,1.0\nheart-beat:45000,0\n\n\0";
         if ws_write
             .send(WsMessage::Text(connect_frame.to_string()))
@@ -2106,7 +2249,7 @@ async fn run_social_connect_loop(
                                                     seen_msg_ids.lock().insert(m.msg_id.clone())
                                                 };
                                                 if newly_seen {
-                                                    dispatch_android_dm_notification(
+                                                    dispatch_incoming_dm_notification(
                                                         &app,
                                                         &http,
                                                         &token,
@@ -2135,6 +2278,23 @@ async fn run_social_connect_loop(
                                             .get("totalUnreadMessages")
                                             .and_then(|v| v.as_u64()),
                                     };
+                                    #[cfg(windows)]
+                                    {
+                                        use tauri::Manager;
+                                        let st = app.state::<crate::commands::AppState>();
+                                        if !ev.conversation_id.is_empty() {
+                                            crate::windows_notify::dismiss_dm_toast(&ev.conversation_id);
+                                        }
+                                        let all_clear = if ev.total_unread_messages == Some(0) {
+                                            st.social_chat.clear_all_unread_dms();
+                                            true
+                                        } else {
+                                            st.social_chat.mark_dm_read(&ev.conversation_id)
+                                        };
+                                        if all_clear {
+                                            crate::windows_notify::set_taskbar_flash(&app, false);
+                                        }
+                                    }
                                     let _ = app.emit("social:message-read", ev);
                                 }
                                 "social.chat.v1.CONVERSATION_CREATED"
@@ -2162,7 +2322,7 @@ async fn run_social_connect_loop(
             }
         }
 
-        if stopped {
+        if stopped || !is_current() {
             emit_conn(false, None);
             break;
         }
@@ -2176,10 +2336,7 @@ async fn run_social_connect_loop(
     }
 
     let mut guard = active_conn.lock();
-    if guard
-        .as_ref()
-        .is_some_and(|c| c.account_id == account_id)
-    {
+    if guard.as_ref().is_some_and(|c| c.gen == my_gen) {
         *guard = None;
     }
 }

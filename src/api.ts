@@ -48,6 +48,9 @@ import type {
   QuickClaimFreeGameResult,
   RedeemCodeResult,
   RefundOverview,
+  RemoteCommandResult,
+  RemoteHostStatus,
+  RemotePcStateResponse,
   RewardsAndCrewSummary,
   RunningGameInfo,
   ShopActionResult,
@@ -670,6 +673,8 @@ export const api = {
       conversationId,
       msgId,
     }),
+  socialSetActiveChat: (conversationId: string | null) =>
+    invoke<void>("social_set_active_chat", { conversationId }),
   socialGetLastOnline: (accountId?: string | null) =>
     invoke<Record<string, string>>("social_get_last_online", {
       accountId: accountId ?? null,
@@ -679,6 +684,34 @@ export const api = {
   socialGetInitialPresences: (accountId?: string | null) =>
     invoke<SocialPresence[]>("social_get_initial_presences", {
       accountId: accountId ?? null,
+    }),
+
+  // Remote PC Download Control (Encrypted LAN + ntfy.sh Relay)
+  remoteGetHostStatus: () => invoke<RemoteHostStatus>("remote_get_host_status"),
+  remoteSetHostEnabled: (enabled: boolean) =>
+    invoke<RemoteHostStatus>("remote_set_host_enabled", { enabled }),
+  remoteRegenerateHostSecret: () =>
+    invoke<RemoteHostStatus>("remote_regenerate_host_secret"),
+  remotePairPc: (pairingUri: string) =>
+    invoke<RemotePcStateResponse>("remote_pair_pc", { pairingUri }),
+  remoteUnpairPc: () => invoke<void>("remote_unpair_pc"),
+  remoteFetchPcState: (forceSync?: boolean) =>
+    invoke<RemotePcStateResponse>("remote_fetch_pc_state", {
+      forceSync: forceSync ?? false,
+    }),
+  remoteSendPcCommand: (params: {
+    action: "sync" | "install_or_update" | "pause" | "resume" | "cancel" | "check_updates";
+    appName?: string | null;
+    namespace?: string | null;
+    catalogItemId?: string | null;
+    title?: string | null;
+  }) =>
+    invoke<RemoteCommandResult>("remote_send_pc_command", {
+      action: params.action,
+      appName: params.appName ?? null,
+      namespace: params.namespace ?? null,
+      catalogItemId: params.catalogItemId ?? null,
+      title: params.title ?? null,
     }),
 
   // OS Helpers

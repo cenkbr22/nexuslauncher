@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS: LauncherSettings = {
   enable_eglv2_install_api: false,
   twitch_drop_windows_notifications: true,
   twitch_drop_notify_only_in_background: true,
+  social_dm_notifications: true,
   ui_theme: "cinematic",
   close_to_tray: true,
   start_with_windows: true,
@@ -713,6 +714,10 @@ export default function App() {
       );
     }).then((u) => unlisteners.push(u));
 
+    listen("social:open-chat", () => {
+      setSocialOpen(true);
+    }).then((u) => unlisteners.push(u));
+
     const handleWindowFocus = () => {
       const now = Date.now();
       if (now - lastFocusCheckRef.current >= 60_000) {
@@ -1319,6 +1324,11 @@ export default function App() {
               onGoToAccounts={() => setActiveTab("accounts")}
               onGoToDailyQuests={() => setActiveTab("daily-quests")}
               onGoToStwAlerts={() => setActiveTab("stw-alerts")}
+              downloadProgress={downloadProgress}
+              onPauseDownload={() => void api.pauseDownload()}
+              onResumeDownload={() => void api.resumeDownload()}
+              onCancelDownload={() => void api.cancelDownload()}
+              onGoToDownloads={() => setActiveTab("downloads")}
             />
           )}
 
@@ -1476,6 +1486,24 @@ export default function App() {
           activeAccount={activeAccount}
           customStatuses={customStatuses}
           cinematicTopOffset={uiTheme === "cinematic"}
+          dmNotificationsEnabled={settings.social_dm_notifications ?? true}
+          onToggleDmNotifications={async (enabled) => {
+            const next = { ...settings, social_dm_notifications: enabled };
+            setSettings(next);
+            try {
+              const saved = await api.saveSettings(next);
+              setSettings(saved);
+              notify(
+                "info",
+                enabled
+                  ? "Mesaj bildirimleri açıldı"
+                  : "Mesaj bildirimleri kapatıldı"
+              );
+            } catch (e) {
+              setSettings(settings);
+              notify("error", "Ayar kaydedilemedi", errorMessage(e));
+            }
+          }}
           onOpenCustomStatusTab={() => {
             setFortniteInitialSubTab("status");
             setActiveTab("fortnite");
