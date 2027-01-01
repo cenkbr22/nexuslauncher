@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -14,7 +14,6 @@ import {
   RefreshCw,
   Settings,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
@@ -59,6 +58,19 @@ type MobileTab =
   | "drops"
   | "accounts"
   | "settings";
+
+type MobileHomeLayout = "tactical" | "editorial";
+const MOBILE_LAYOUT_KEY = "nexus_mobile_home_layout_v1";
+
+function readSavedMobileLayout(): MobileHomeLayout {
+  try {
+    const v = localStorage.getItem(MOBILE_LAYOUT_KEY);
+    if (v === "editorial" || v === "tactical") return v;
+  } catch {
+    // silent
+  }
+  return "tactical";
+}
 
 interface ToastItem {
   id: number;
@@ -174,6 +186,7 @@ function TwitchGlitchEmblem({ className = "w-6 h-6" }: { className?: string }) {
 
 export default function MobileApp() {
   const [activeTab, setActiveTab] = useState<MobileTab>("home");
+  const [homeLayout, setHomeLayout] = useState<MobileHomeLayout>(readSavedMobileLayout);
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
@@ -190,11 +203,25 @@ export default function MobileApp() {
   const [customStatuses, setCustomStatuses] = useState<FortnitePresenceEntry[]>([]);
   const [rewardsByAccount, setRewardsByAccount] = useState<Record<string, AccountRewardsEntry>>({});
   const [rewardsLoading, setRewardsLoading] = useState(false);
+  const [dailyQuestCount, setDailyQuestCount] = useState<number | null>(null);
+  const [vbuckAlertStats, setVbuckAlertStats] = useState<{
+    missions: number;
+    totalVbucks: number;
+  } | null>(null);
   const [dropsState, setDropsState] = useState<TwitchDropsDashboardState>(EMPTY_DROPS);
   const [appVersion, setAppVersion] = useState("1.0.75");
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastSeq = useRef(0);
+
+  const selectMobileLayout = useCallback((layout: MobileHomeLayout) => {
+    setHomeLayout(layout);
+    try {
+      localStorage.setItem(MOBILE_LAYOUT_KEY, layout);
+    } catch {
+      // silent
+    }
+  }, []);
 
   const activeAccount = useMemo(
     () => accounts.find((a) => a.is_active) ?? accounts[0] ?? null,
@@ -370,10 +397,39 @@ export default function MobileApp() {
   const activeAccountId = activeAccount?.account_id ?? null;
   useEffect(() => {
     if (!activeAccountId) {
+      setDailyQuestCount(null);
+      setVbuckAlertStats(null);
       void api.socialConnectStop().catch(() => {});
       return;
     }
     void api.socialConnectStart(activeAccountId).catch(() => {});
+    // Silently hydrate live STW daily quest & V-Bucks map alert counters for the Home Bento cards
+    let cancelled = false;
+    void api
+      .getStwDailyQuests(activeAccountId)
+      .then((res) => {
+        if (!cancelled && !res.error) {
+          setDailyQuestCount(res.active_quests.length);
+        }
+      })
+      .catch(() => {});
+    void api
+      .getStwMissionAlerts(activeAccountId)
+      .then((res) => {
+        if (!cancelled) {
+          const vbMissions = res.missions.filter(
+            (m) => m.vbucks > 0 || m.rewards.some((r) => r.is_vbuck)
+          ).length;
+          setVbuckAlertStats({
+            missions: vbMissions,
+            totalVbucks: res.total_vbucks,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [activeAccountId]);
 
   useEffect(() => {
@@ -526,295 +582,385 @@ export default function MobileApp() {
       ? false
       : null;
 
+  const activeDropRuntime = useMemo(
+    () =>
+      Object.values(dropsState.runtimes).find(
+        (rt) =>
+          rt.state === "watching" ||
+          rt.state === "starting" ||
+          rt.state === "switching"
+      ) ?? null,
+    [dropsState.runtimes]
+  );
+  const activeDropWatchersCount = useMemo(
+    () =>
+      Object.values(dropsState.runtimes).filter(
+        (rt) =>
+          rt.state === "watching" ||
+          rt.state === "starting" ||
+          rt.state === "switching"
+      ).length,
+    [dropsState.runtimes]
+  );
+  const activeNextDrop = activeDropRuntime?.drops.find((d) => !d.claimed) ?? null;
+  const activeReward = activeAccount
+    ? rewardsByAccount[activeAccount.account_id]?.rewards
+    : undefined;
+  const hasActiveReward = !!(activeReward && !activeReward.error);
+  const isTactical = homeLayout === "tactical";
+
   return (
     <div
-      className="h-[100dvh] w-full flex flex-col bg-[#0c0d11] text-[#f4f4f6] overflow-hidden select-none"
+      className={`nexus-mobile-root h-[100dvh] w-full flex flex-col text-[#f4f5f8] overflow-hidden select-none ${
+        isTactical ? "bg-[#0b0c10]" : "bg-[#0c0d12]"
+      }`}
       style={
         {
           paddingTop: "env(safe-area-inset-top)",
           "--sidebar-offset": "0px",
-          "--topbar-offset": "calc(52px + env(safe-area-inset-top, 0px))",
+          "--topbar-offset": "calc(54px + env(safe-area-inset-top, 0px))",
         } as React.CSSProperties
       }
     >
-      {/* Compact Mobile Top Header */}
-      <header className="relative z-30 h-[52px] shrink-0 px-3.5 border-b border-white/[0.08] bg-[#0d0e13] flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <img
-            src="/logo.png"
-            alt="Nexus Launcher"
-            className="w-7 h-7 rounded-[7px] shrink-0"
-          />
-          <div className="min-w-0">
-            <div className="text-[14.5px] font-bold tracking-[-0.01em] text-white truncate leading-tight">
-              {TAB_TITLES[activeTab]}
-            </div>
-            {serverOnline !== null && (
-              <div className="flex items-center gap-1.5 text-[10.5px] text-[#8d90a0] leading-tight">
+      {/* Mobile Top Header — adapts to Concept B (Tactical Precision) or Concept C (Midnight Editorial) */}
+      {isTactical ? (
+        <header className="relative z-30 h-[54px] shrink-0 px-4 border-b border-white/[0.08] bg-[#0b0c10] flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/logo.png"
+              alt="Nexus Launcher"
+              className="w-7 h-7 rounded-[7px] shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold tracking-[0.04em] text-white truncate leading-none">
+                {activeTab === "home" ? "NEXUS" : TAB_TITLES[activeTab]}
+              </div>
+              <div className="mt-1 inline-flex items-center gap-1.5 px-1.5 py-[1.5px] rounded-[5px] bg-white/[0.045] border border-white/[0.08] text-[9.5px] font-medium tracking-[0.04em] text-[#989eb3] leading-none">
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    serverOnline ? "bg-[#22c55e]" : "bg-[#ef4444]"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    serverOnline === false
+                      ? "bg-[#ef4444]"
+                      : serverOnline === true
+                      ? "bg-[#22c55e]"
+                      : "bg-[#64748b]"
                   }`}
                 />
-                <span>{serverOnline ? "Fortnite Çevrimiçi" : "Fortnite Çevrimdışı"}</span>
+                <span>
+                  {serverOnline === false
+                    ? "ÇEVRİMDIŞI"
+                    : serverOnline === true
+                    ? "ÇEVRİMİÇİ"
+                    : "BAĞLANIYOR"}
+                </span>
+                <span className="opacity-45">·</span>
+                <span className="tabular-nums opacity-85">v{appVersion}</span>
               </div>
-            )}
+            </div>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            activeAccount ? setAccountPickerOpen(true) : setAddAccountOpen(true)
-          }
-          className="h-9 max-w-[165px] pl-1.5 pr-2.5 rounded-full bg-white/[0.06] active:bg-white/[0.12] border border-white/[0.09] flex items-center gap-2 shrink-0"
-        >
-          {activeAccount ? (
-            <>
-              <AccountAvatar account={activeAccount} size="xs" />
-              <span className="text-[12px] font-medium text-[#f1f3f8] truncate">
-                {activeAccount.display_name}
-              </span>
-            </>
-          ) : (
-            <>
-              <Plus className="w-4 h-4 text-[#58a6ff]" />
-              <span className="text-[12px] font-medium text-[#58a6ff]">Giriş</span>
-            </>
-          )}
-        </button>
-      </header>
+          <button
+            type="button"
+            onClick={() =>
+              activeAccount ? setAccountPickerOpen(true) : setAddAccountOpen(true)
+            }
+            aria-label={activeAccount ? activeAccount.display_name : "Giriş"}
+            className={
+              activeAccount
+                ? "relative w-9 h-9 rounded-full ring-1 ring-white/[0.16] active:scale-95 transition-transform flex items-center justify-center shrink-0 bg-[#151822]"
+                : "h-8.5 px-3 rounded-[8px] bg-white/[0.06] active:bg-white/[0.12] border border-white/[0.1] flex items-center gap-1.5 shrink-0"
+            }
+          >
+            {activeAccount ? (
+              <AccountAvatar account={activeAccount} size="sm" />
+            ) : (
+              <>
+                <Plus className="w-3.5 h-3.5 text-[#38bdf8]" />
+                <span className="text-[11.5px] font-semibold text-[#f4f5f8]">Giriş</span>
+              </>
+            )}
+          </button>
+        </header>
+      ) : (
+        <header className="relative z-30 h-[54px] shrink-0 px-4 border-b border-white/[0.07] bg-[#0c0d12] flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/logo.png"
+              alt="Nexus Launcher"
+              className="w-7.5 h-7.5 rounded-[8px] shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-[15.5px] font-bold tracking-[0.01em] text-white truncate leading-tight">
+                {activeTab === "home" ? "Nexus" : TAB_TITLES[activeTab]}
+              </div>
+              {serverOnline !== null && (
+                <div className="flex items-center gap-1.5 text-[10.5px] text-[#8d92a6] leading-tight">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      serverOnline ? "bg-[#22c55e]" : "bg-[#ef4444]"
+                    }`}
+                  />
+                  <span>
+                    {serverOnline ? "Fortnite Çevrimiçi" : "Fortnite Çevrimdışı"}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setAddAccountOpen(true)}
+            aria-label="Hesap Ekle"
+            className="w-9 h-9 rounded-full bg-white/[0.06] active:bg-white/[0.14] border border-white/[0.1] flex items-center justify-center text-[#f4f5f8] shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </header>
+      )}
 
       {/* Main Scrollable Content */}
       <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain relative">
-        {activeTab === "home" && (
-          <div className="p-4 space-y-5 pb-6">
-            {/* Live Twitch Drops Active Pill (when mining in background) */}
-            {(() => {
-              const activeRt = Object.values(dropsState.runtimes).find(
-                (rt) =>
-                  rt.state === "watching" ||
-                  rt.state === "starting" ||
-                  rt.state === "switching"
-              );
-              if (!activeRt) return null;
-              const nextDrop = activeRt.drops.find((d) => !d.claimed);
-              return (
-                <button
-                  type="button"
-                  onClick={() => openTab("drops")}
-                  className="w-full rounded-[13px] bg-gradient-to-r from-[#9146ff]/18 via-[#171625] to-[#13151e] border border-[#9146ff]/35 p-3 text-left space-y-2 active:scale-[0.99] transition-transform"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-pulse shrink-0" />
-                      <span className="text-[12.5px] font-bold text-white truncate">
-                        {activeRt.active_game || "Twitch Drops Aktif"}
+        {activeTab === "home" && isTactical && (
+          /* ═══════════════════════════════════════════════════════════════
+             CONCEPT B — TACTICAL PRECISION BENTO (DEFAULT)
+             ═══════════════════════════════════════════════════════════════ */
+          <div className="p-4 space-y-3.5 pb-6">
+            {/* Live Twitch Drops Telemetry Bar */}
+            {activeDropRuntime && (
+              <button
+                type="button"
+                onClick={() => openTab("drops")}
+                className="w-full rounded-[12px] bg-[#12141c] active:bg-[#171a24] border border-white/[0.09] px-3.5 py-2.5 text-left space-y-2 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <TwitchGlitchEmblem className="w-3.5 h-3.5 text-[#a6adc4] shrink-0" />
+                    <span className="text-[12px] font-semibold text-[#f4f5f8] truncate">
+                      Twitch Drops ·{" "}
+                      <span className="text-[#38bdf8] tabular-nums">
+                        {activeNextDrop ? `%${activeNextDrop.percent}` : "Canlı"}
                       </span>
-                    </div>
-                    <span className="text-[11px] font-bold text-[#c4b5fd] tabular-nums shrink-0">
-                      {nextDrop ? `%${nextDrop.percent}` : "Canlı"}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#a7abbe] truncate">
-                    {nextDrop
-                      ? `${nextDrop.name} · ${nextDrop.current_minutes}/${nextDrop.required_minutes} dk`
-                      : activeRt.status_message}
-                  </div>
-                  {nextDrop && (
-                    <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#9146ff] to-[#38bdf8]"
-                        style={{ width: `${Math.min(100, Math.max(4, nextDrop.percent))}%` }}
-                      />
-                    </div>
-                  )}
-                </button>
-              );
-            })()}
-
-            {/* Accounts Card */}
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[13.5px] font-semibold text-[#f4f4f6]">
-                  Hesaplar ({accounts.length})
-                </h2>
-                <div className="flex items-center gap-3">
-                  {accounts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void loadRewards()}
-                      disabled={rewardsLoading}
-                      className="text-[#8d90a0] active:text-white"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${rewardsLoading ? "animate-spin" : ""}`}
-                      />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setAddAccountOpen(true)}
-                    className="text-[12.5px] font-semibold text-[#58a6ff] inline-flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Ekle
-                  </button>
+                  <span className="text-[11px] font-medium text-[#8e94a8] tabular-nums shrink-0">
+                    {activeNextDrop
+                      ? `${activeNextDrop.current_minutes}/${activeNextDrop.required_minutes} dk`
+                      : activeDropRuntime.active_game || "İzleniyor"}
+                  </span>
                 </div>
-              </div>
-
-              {accounts.length === 0 ? (
-                <div className="rounded-[12px] bg-[#14151c] border border-white/[0.08] p-5 text-center space-y-3">
-                  <p className="text-[13px] text-[#9b9ba8]">
-                    Dolap, Mağaza, Sohbet ve Görevler için Epic hesabını bağla.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setAddAccountOpen(true)}
-                    className="h-10 px-5 rounded-[8px] bg-[#0078f2] text-white text-[13px] font-semibold"
-                  >
-                    İlk Hesabı Bağla
-                  </button>
+                <div className="h-[3px] rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#38bdf8] to-[#7dd3fc] transition-all duration-500"
+                    style={{
+                      width: `${Math.min(100, Math.max(6, activeNextDrop?.percent ?? 18))}%`,
+                    }}
+                  />
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {accounts.map((acc) => {
-                    const rw = rewardsByAccount[acc.account_id]?.rewards;
-                    const hasRw = rw && !rw.error;
-                    return (
-                      <div
-                        key={acc.account_id}
-                        onClick={() => !acc.is_active && void handleSwitchAccount(acc.account_id)}
-                        className={`rounded-[13px] p-3 border flex items-center justify-between gap-3 transition-all active:scale-[0.99] ${
-                          acc.is_active
-                            ? "bg-gradient-to-r from-[#171d2c] to-[#131520] border-[#38bdf8]/40 shadow-[0_4px_18px_rgba(56,189,248,0.08)]"
-                            : "bg-[#13141b] border-white/[0.07]"
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <AccountAvatar account={acc} size="md" />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[13.5px] font-semibold text-white truncate">
-                                {acc.display_name}
-                              </span>
-                              {acc.is_active && (
-                                <Check className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
-                              )}
-                            </div>
-                            <div className="text-[11.5px] text-[#8d90a0] truncate">
-                              {acc.skin_name || (acc.session_valid ? "Oturum aktif" : "Yenileme gerekli")}
-                            </div>
-                          </div>
-                        </div>
+              </button>
+            )}
 
-                        {hasRw && (
-                          <span className="px-2 py-1 rounded-[6px] bg-[#22c55e]/12 border border-[#22c55e]/30 text-[11px] font-semibold text-[#4ade80] tabular-nums whitespace-nowrap inline-flex items-center gap-1 shrink-0">
-                            <Wallet className="w-3 h-3" />
-                            {formatRewardAmount(rw.available, rw.currency)}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Quick Shortcuts — Crafted Dark-Obsidian Bento Tiles (Native Nexus DNA) */}
+            {/* Asymmetric Precision Bento Grid */}
             <section className="grid grid-cols-2 gap-2.5">
-              {(() => {
-                const activeWatchers = Object.values(dropsState.runtimes).filter(
-                  (rt) =>
-                    rt.state === "watching" ||
-                    rt.state === "starting" ||
-                    rt.state === "switching"
-                ).length;
-                return [
-                  {
-                    tab: "daily" as MobileTab,
-                    label: "Günlük Görevler",
-                    sub: "STW · V-Papel",
-                    emblem: <DailyQuestEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
-                    watermark: <DailyQuestEmblem className="w-16 h-16 text-white" />,
-                    live: false,
-                  },
-                  {
-                    tab: "stw" as MobileTab,
-                    label: "Harita Uyarıları",
-                    sub: "Canlı görev ödülleri",
-                    emblem: <StormAlertEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
-                    watermark: <StormAlertEmblem className="w-16 h-16 text-white" />,
-                    live: false,
-                  },
-                  {
-                    tab: "fortnite" as MobileTab,
-                    label: "Fortnite Merkezi",
-                    sub: "Profil · Ban · Durum",
-                    emblem: <FortniteMarkEmblem className="w-[22px] h-[22px] text-[#ffffff]" />,
-                    watermark: <FortniteMarkEmblem className="w-16 h-16 text-white" />,
-                    live: false,
-                  },
-                  {
-                    tab: "drops" as MobileTab,
-                    label: "Twitch Drops",
-                    sub: activeWatchers > 0 ? `${activeWatchers} hesap kasıyor` : "Arka plan madenci",
-                    emblem: <TwitchGlitchEmblem className="w-[22px] h-[22px] text-[#f4f5f8]" />,
-                    watermark: <TwitchGlitchEmblem className="w-16 h-16 text-white" />,
-                    live: activeWatchers > 0,
-                  },
-                ].map((item) => (
-                  <button
-                    key={item.tab}
-                    type="button"
-                    onClick={() => openTab(item.tab)}
-                    className="group relative overflow-hidden rounded-[15px] bg-[linear-gradient(160deg,#181b25_0%,#11131a_100%)] active:bg-[linear-gradient(160deg,#1f2330_0%,#161923_100%)] border border-white/[0.085] p-3.5 text-left transition-all active:scale-[0.985] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_8px_20px_rgba(0,0,0,0.34)]"
-                  >
-                    <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.16] to-transparent" />
-                    <div className="pointer-events-none absolute -right-3 -bottom-3 opacity-[0.045] rotate-[-8deg]">
-                      {item.watermark}
+              {/* Left Tall Card: Active Account Hardware Block */}
+              <div className="row-span-2 rounded-[14px] bg-[#12141c] border border-white/[0.085] p-3.5 flex flex-col justify-between gap-3 relative overflow-hidden">
+                {activeAccount ? (
+                  <>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAccountPickerOpen(true)}
+                        className="shrink-0 active:scale-95 transition-transform"
+                      >
+                        <AccountAvatar account={activeAccount} size="md" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadRewards()}
+                        disabled={rewardsLoading}
+                        aria-label="Bakiyeyi yenile"
+                        className="w-7 h-7 rounded-[7px] bg-white/[0.04] active:bg-white/[0.1] border border-white/[0.07] flex items-center justify-center text-[#848a9e]"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${rewardsLoading ? "animate-spin" : ""}`}
+                        />
+                      </button>
                     </div>
-                    <div className="relative flex items-start justify-between mb-3.5">
-                      <div className="shrink-0 opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]">
-                        {item.emblem}
+
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="text-[14.5px] font-bold text-white truncate leading-tight">
+                        {activeAccount.display_name}
                       </div>
-                      {item.live ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#22c55e]/14 border border-[#22c55e]/30 text-[9.5px] font-semibold text-[#86efac]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e] animate-pulse" />
-                          Aktif
-                        </span>
+                      <button
+                        type="button"
+                        onClick={() => setAccountPickerOpen(true)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[6px] bg-white/[0.055] active:bg-white/[0.12] border border-white/[0.08] text-[10.5px] font-medium text-[#9ea4b8] max-w-full"
+                      >
+                        <span className="truncate">{accounts.length} bağlı hesap</span>
+                        <ArrowRight className="w-2.5 h-2.5 shrink-0" />
+                      </button>
+                    </div>
+
+                    {/* 1-tap mini avatar quick switcher when multiple accounts exist */}
+                    {accounts.length > 1 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                        {accounts.slice(0, 5).map((acc) => (
+                          <button
+                            key={acc.account_id}
+                            type="button"
+                            onClick={() =>
+                              !acc.is_active && void handleSwitchAccount(acc.account_id)
+                            }
+                            title={acc.display_name}
+                            className={`rounded-full p-[1.5px] transition-all shrink-0 ${
+                              acc.is_active
+                                ? "ring-[1.5px] ring-[#38bdf8]"
+                                : "opacity-60 active:opacity-100"
+                            }`}
+                          >
+                            <AccountAvatar account={acc} size="xs" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="pt-0.5">
+                      {hasActiveReward && activeReward ? (
+                        <div className="text-[19px] font-bold tracking-[-0.01em] text-white tabular-nums leading-none">
+                          {formatRewardAmount(activeReward.available, activeReward.currency)}
+                        </div>
                       ) : (
-                        <ArrowUpRight className="w-3.5 h-3.5 text-white/25 group-active:text-white/65 transition-colors" />
+                        <div className="text-[11.5px] text-[#7c8296] truncate">
+                          {activeAccount.skin_name || "Oturum aktif"}
+                        </div>
                       )}
                     </div>
-                    <div className="relative text-[13px] font-semibold tracking-[-0.015em] text-[#f5f6fa] leading-tight truncate">
-                      {item.label}
+                  </>
+                ) : (
+                  <div className="h-full flex flex-col justify-between gap-3">
+                    <div className="w-9 h-9 rounded-[10px] bg-white/[0.05] border border-white/[0.08] flex items-center justify-center text-[#9ea4b8]">
+                      <Users className="w-4 h-4" />
                     </div>
-                    <div className="relative text-[10.5px] text-[#7b8096] leading-tight mt-1 truncate">
-                      {item.sub}
+                    <div className="space-y-1">
+                      <div className="text-[13.5px] font-bold text-white leading-tight">
+                        Hesap Bağla
+                      </div>
+                      <div className="text-[10.5px] text-[#7f859a] leading-snug">
+                        Epic hesabını ekle, her şey senkronize olsun.
+                      </div>
                     </div>
-                  </button>
-                ));
-              })()}
+                    <button
+                      type="button"
+                      onClick={() => setAddAccountOpen(true)}
+                      className="w-full h-8.5 rounded-[8px] bg-[#f4f5f8] active:bg-white text-[#0b0c10] text-[11.5px] font-semibold"
+                    >
+                      + Giriş Yap
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Top-Right Card: Günlük Görevler + Live Quest Count */}
+              <button
+                type="button"
+                onClick={() => openTab("daily")}
+                className="rounded-[14px] bg-[#12141c] active:bg-[#181b26] border border-white/[0.085] p-3.5 text-left flex items-center gap-3 transition-colors"
+              >
+                <DailyQuestEmblem className="w-[24px] h-[24px] text-[#f4f5f8] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-[#8b90a5] leading-tight truncate">
+                    Günlük Görevler
+                  </div>
+                  <div className="text-[20px] font-bold text-white tabular-nums leading-tight mt-1">
+                    {dailyQuestCount !== null ? dailyQuestCount : "—"}
+                  </div>
+                </div>
+              </button>
+
+              {/* Bottom-Right Card: Harita Uyarıları + Live V-Papel Badge */}
+              <button
+                type="button"
+                onClick={() => openTab("stw")}
+                className="rounded-[14px] bg-[#12141c] active:bg-[#181b26] border border-white/[0.085] p-3.5 text-left flex items-center gap-3 transition-colors"
+              >
+                <StormAlertEmblem className="w-[24px] h-[24px] text-[#f4f5f8] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-medium text-[#8b90a5] leading-tight truncate">
+                    Harita Uyarıları
+                  </div>
+                  <div className="mt-1.5">
+                    <span className="inline-flex items-center px-1.5 py-[2px] rounded-[5px] bg-[#38bdf8]/12 border border-[#38bdf8]/30 text-[10px] font-semibold text-[#7dd3fc] tabular-nums whitespace-nowrap">
+                      {vbuckAlertStats
+                        ? vbuckAlertStats.missions > 0
+                          ? `${vbuckAlertStats.missions}× V-Papel`
+                          : "Bugün 0 V-P"
+                        : "Canlı STW"}
+                    </span>
+                  </div>
+                </div>
+              </button>
+
+              {/* Bottom Row Left: Fortnite Merkezi */}
+              <button
+                type="button"
+                onClick={() => openTab("fortnite")}
+                className="rounded-[14px] bg-[#12141c] active:bg-[#181b26] border border-white/[0.085] p-3.5 text-left flex flex-col justify-between gap-3 transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <FortniteMarkEmblem className="w-[20px] h-[20px] text-white" />
+                  <ArrowRight className="w-3.5 h-3.5 text-[#7c8296]" />
+                </div>
+                <div className="text-[12.5px] font-semibold text-[#f4f5f8] leading-tight truncate">
+                  Fortnite Merkezi
+                </div>
+              </button>
+
+              {/* Bottom Row Right: Twitch Drops */}
+              <button
+                type="button"
+                onClick={() => openTab("drops")}
+                className="rounded-[14px] bg-[#12141c] active:bg-[#181b26] border border-white/[0.085] p-3.5 text-left flex flex-col justify-between gap-3 transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <TwitchGlitchEmblem className="w-[20px] h-[20px] text-[#f4f5f8]" />
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      activeDropWatchersCount > 0
+                        ? "bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.9)] animate-pulse"
+                        : "bg-white/[0.18]"
+                    }`}
+                  />
+                </div>
+                <div className="text-[12.5px] font-semibold text-[#f4f5f8] leading-tight truncate">
+                  Twitch Drops
+                </div>
+              </button>
             </section>
 
-            {/* Free Games */}
+            {/* Weekly Free Games — Tactical Architectural Ticket Cards */}
             {(freeGames.length > 0 || freeGamesLoading) && (
-              <section className="space-y-2.5">
+              <section className="space-y-2.5 pt-1">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-[13.5px] font-semibold text-[#f4f4f6] inline-flex items-center gap-1.5">
-                    <Gift className="w-4 h-4 text-[#4ade80]" />
+                  <h2 className="text-[13.5px] font-semibold tracking-[0.01em] text-[#f4f5f8]">
                     Haftalık Ücretsiz Oyunlar
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => void loadFreeGames(true)}
-                    disabled={freeGamesLoading}
-                    className="text-[#8d90a0]"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${freeGamesLoading ? "animate-spin" : ""}`}
-                    />
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    {freeGames.length > 0 && (
+                      <span className="text-[10.5px] font-medium text-[#6f758a] tabular-nums tracking-[0.08em]">
+                        01 / {String(Math.min(4, freeGames.length)).padStart(2, "0")}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void loadFreeGames(true)}
+                      disabled={freeGamesLoading}
+                      aria-label="Ücretsiz oyunları yenile"
+                      className="text-[#7c8296] active:text-white"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${freeGamesLoading ? "animate-spin" : ""}`}
+                      />
+                    </button>
+                  </div>
                 </div>
                 <div className="space-y-2.5">
                   {freeGames.slice(0, 4).map((fg) => {
@@ -825,9 +971,9 @@ export default function MobileApp() {
                     return (
                       <div
                         key={fg.id}
-                        className="rounded-[13px] bg-[#13151d] border border-white/[0.08] overflow-hidden flex shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                        className="rounded-[14px] bg-[#12141c] border border-white/[0.085] p-3 flex gap-3 items-stretch"
                       >
-                        <div className="w-28 shrink-0 bg-[#1a1c25] relative">
+                        <div className="w-[100px] shrink-0 rounded-[9px] bg-[#1a1d26] overflow-hidden relative">
                           {fg.image_url ? (
                             <img
                               src={toCachedImageUrl(fg.image_url)}
@@ -836,26 +982,26 @@ export default function MobileApp() {
                             />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
-                              <Gift className="w-5 h-5 text-[#555562]" />
+                              <Gift className="w-5 h-5 text-[#555a6b]" />
                             </div>
                           )}
                           <span
-                            className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            className={`absolute top-1.5 left-1.5 px-1.5 py-[2px] rounded-[4px] text-[8.5px] font-bold uppercase tracking-[0.04em] ${
                               isFree
-                                ? "bg-[#2ecc71] text-[#08150f]"
-                                : "bg-[#f0a500] text-[#141008]"
+                                ? "bg-white text-[#0b0c10]"
+                                : "bg-[#f59e0b] text-[#141008]"
                             }`}
                           >
                             {isFree ? "Ücretsiz" : "Yakında"}
                           </span>
                         </div>
-                        <div className="p-3 flex-1 min-w-0 flex flex-col justify-between gap-2">
+                        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-[13px] font-semibold text-white truncate">
+                            <div className="text-[14px] font-bold text-white truncate leading-tight">
                               {fg.title}
                             </div>
                             {fg.original_price && (
-                              <div className="text-[11px] line-through text-[#6d7180] mt-0.5">
+                              <div className="text-[11px] line-through text-[#6d7386] mt-0.5 tabular-nums">
                                 {fg.original_price}
                               </div>
                             )}
@@ -865,17 +1011,13 @@ export default function MobileApp() {
                               type="button"
                               disabled={busyAny}
                               onClick={() => void handleClaimFreeMobile(fg)}
-                              className={`w-full h-8 px-3 rounded-[8px] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55 ${
+                              className={`w-full h-8.5 px-3 rounded-[8px] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55 ${
                                 isFree
-                                  ? "bg-[#f4f4f6] active:bg-white text-[#0b0c10]"
+                                  ? "bg-[#f4f5f8] active:bg-white text-[#0b0c10]"
                                   : "bg-white/[0.08] active:bg-white/[0.14] text-[#e4e6ef]"
                               }`}
                             >
-                              {busySingle ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <ArrowUpRight className="w-3.5 h-3.5" />
-                              )}
+                              {busySingle && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                               {busySingle
                                 ? "Alınıyor..."
                                 : isFree
@@ -887,12 +1029,12 @@ export default function MobileApp() {
                                 type="button"
                                 disabled={busyAny}
                                 onClick={() => void handleClaimFreeAllMobile(fg)}
-                                className="w-full h-8 px-2.5 rounded-[8px] bg-white/[0.06] active:bg-white/[0.12] border border-white/[0.09] text-[#d6d9e6] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55"
+                                className="w-full h-8 px-2.5 rounded-[8px] bg-white/[0.03] active:bg-white/[0.1] border border-white/[0.11] text-[#d6dae8] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-55"
                               >
                                 {busyAll ? (
                                   <Loader2 className="w-3 h-3 animate-spin" />
                                 ) : (
-                                  <Users className="w-3 h-3 text-white/70" />
+                                  <Users className="w-3 h-3 text-white/65" />
                                 )}
                                 {busyAll
                                   ? "Tümüne Alınıyor..."
@@ -907,6 +1049,265 @@ export default function MobileApp() {
                 </div>
               </section>
             )}
+          </div>
+        )}
+
+        {activeTab === "home" && !isTactical && (
+          /* ═══════════════════════════════════════════════════════════════
+             CONCEPT C — MIDNIGHT EDITORIAL & THUMB-FIRST (SETTINGS OPTION)
+             ═══════════════════════════════════════════════════════════════ */
+          <div className="p-4 space-y-4 pb-6 bg-[radial-gradient(110%_40%_at_50%_0%,rgba(56,189,248,0.07),transparent_65%)]">
+            {/* 1-Tap Circular Avatar Story Rail */}
+            <section className="flex items-start gap-3.5 overflow-x-auto no-scrollbar py-0.5">
+              {accounts.map((acc) => {
+                const rw = rewardsByAccount[acc.account_id]?.rewards;
+                const hasRw = rw && !rw.error;
+                return (
+                  <button
+                    key={acc.account_id}
+                    type="button"
+                    onClick={() => !acc.is_active && void handleSwitchAccount(acc.account_id)}
+                    className="flex flex-col items-center gap-1.5 shrink-0 w-[64px] active:scale-95 transition-transform"
+                  >
+                    <div
+                      className={`p-[2.5px] rounded-full ${
+                        acc.is_active
+                          ? "ring-2 ring-[#38bdf8] shadow-[0_0_16px_rgba(56,189,248,0.38)]"
+                          : "ring-1 ring-white/[0.15] opacity-85"
+                      }`}
+                    >
+                      <AccountAvatar account={acc} size="md" />
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#f1f3f8] truncate w-full text-center leading-tight">
+                      {acc.display_name}
+                    </div>
+                    {hasRw && rw && (
+                      <span
+                        className={`text-[9.5px] font-semibold tabular-nums leading-none px-1.5 py-[2.5px] rounded-full ${
+                          acc.is_active
+                            ? "bg-[#22c55e]/15 text-[#4ade80]"
+                            : "text-[#83899e]"
+                        }`}
+                      >
+                        {formatRewardAmount(rw.available, rw.currency)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setAddAccountOpen(true)}
+                className="flex flex-col items-center gap-1.5 shrink-0 w-[64px] active:scale-95 transition-transform"
+              >
+                <div className="w-[46px] h-[46px] rounded-full border border-dashed border-white/[0.22] bg-white/[0.03] flex items-center justify-center text-[#9ca2b8]">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <span className="text-[10.5px] font-medium text-[#83899e] leading-tight">
+                  Ekle
+                </span>
+              </button>
+            </section>
+
+            {/* Single-Row 4-Column Sculpted Metallic Quick-Launch Dock */}
+            <section className="grid grid-cols-4 gap-2">
+              {[
+                {
+                  tab: "daily" as MobileTab,
+                  label: "Görevler",
+                  emblem: <DailyQuestEmblem className="w-[21px] h-[21px] text-[#f4f5f8]" />,
+                  live: false,
+                },
+                {
+                  tab: "stw" as MobileTab,
+                  label: "Uyarılar",
+                  emblem: <StormAlertEmblem className="w-[21px] h-[21px] text-[#f4f5f8]" />,
+                  live: false,
+                },
+                {
+                  tab: "fortnite" as MobileTab,
+                  label: "Merkez",
+                  emblem: <FortniteMarkEmblem className="w-[20px] h-[20px] text-white" />,
+                  live: false,
+                },
+                {
+                  tab: "drops" as MobileTab,
+                  label: "Drops",
+                  emblem: <TwitchGlitchEmblem className="w-[21px] h-[21px] text-[#f4f5f8]" />,
+                  live: activeDropWatchersCount > 0,
+                },
+              ].map((item) => (
+                <button
+                  key={item.tab}
+                  type="button"
+                  onClick={() => openTab(item.tab)}
+                  className="relative rounded-[14px] bg-[#141620] active:bg-[#1b1e2c] border border-white/[0.08] py-3 px-1 flex flex-col items-center justify-center gap-1.5 transition-all active:scale-[0.97]"
+                >
+                  {item.live && (
+                    <span className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-[#22c55e] animate-pulse" />
+                  )}
+                  {item.emblem}
+                  <span className="text-[10.5px] font-medium text-[#b9bfd3] truncate">
+                    {item.label}
+                  </span>
+                </button>
+              ))}
+            </section>
+
+            {/* Magazine-Style Featured Free Games */}
+            {(freeGames.length > 0 || freeGamesLoading) && (
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-[14px] font-semibold text-white">
+                    Haftalık Ücretsiz Oyun
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => void loadFreeGames(true)}
+                    disabled={freeGamesLoading}
+                    className="text-[#83899e] active:text-white"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${freeGamesLoading ? "animate-spin" : ""}`}
+                    />
+                  </button>
+                </div>
+                <div className="space-y-3">
+                  {freeGames.slice(0, 4).map((fg) => {
+                    const isFree = fg.status === "free_now";
+                    const busySingle = claimingId === `${fg.id}:single`;
+                    const busyAll = claimingId === `${fg.id}:all`;
+                    const busyAny = busySingle || busyAll;
+                    return (
+                      <div
+                        key={fg.id}
+                        className="rounded-[16px] bg-[#13151e] border border-white/[0.09] overflow-hidden shadow-[0_12px_30px_rgba(0,0,0,0.4)]"
+                      >
+                        <div className="relative h-44 bg-[#1a1d27]">
+                          {fg.image_url ? (
+                            <img
+                              src={toCachedImageUrl(fg.image_url)}
+                              alt={fg.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <Gift className="w-8 h-8 text-[#555a6b]" />
+                            </div>
+                          )}
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#13151e] via-[#13151e]/35 to-transparent" />
+                          <div className="absolute inset-x-3.5 bottom-2.5">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-[5px] text-[9.5px] font-bold uppercase tracking-[0.04em] ${
+                                isFree
+                                  ? "bg-[#22c55e]/20 border border-[#22c55e]/40 text-[#86efac]"
+                                  : "bg-[#f59e0b]/20 border border-[#f59e0b]/40 text-[#fde68a]"
+                              }`}
+                            >
+                              {isFree ? "Şu An Ücretsiz" : "Yakında"}
+                            </span>
+                            <div className="text-[18px] font-bold text-white leading-tight mt-1 truncate">
+                              {fg.title}
+                            </div>
+                            {fg.original_price && (
+                              <div className="text-[11.5px] text-[#989eb3] mt-0.5">
+                                <span className="line-through tabular-nums">
+                                  {fg.original_price}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="p-3.5 pt-2 flex flex-col gap-2">
+                          <button
+                            type="button"
+                            disabled={busyAny}
+                            onClick={() => void handleClaimFreeMobile(fg)}
+                            className={`w-full h-9.5 rounded-[10px] text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-55 ${
+                              isFree
+                                ? "bg-[#f4f5f8] active:bg-white text-[#0b0c10]"
+                                : "bg-white/[0.08] text-white"
+                            }`}
+                          >
+                            {busySingle && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            {busySingle
+                              ? "Alınıyor..."
+                              : isFree
+                              ? "Ücretsiz Al"
+                              : "İncele"}
+                          </button>
+                          {isFree && accounts.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busyAny}
+                              onClick={() => void handleClaimFreeAllMobile(fg)}
+                              className="w-full h-9 rounded-[10px] bg-white/[0.05] active:bg-white/[0.11] border border-white/[0.1] text-[#d6dae8] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-55"
+                            >
+                              {busyAll ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Users className="w-3.5 h-3.5 text-white/70" />
+                              )}
+                              {busyAll
+                                ? "Tüm Hesaplara Alınıyor..."
+                                : `Tüm Hesaplara Al (${accounts.length})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Compact Canlı Özet Card */}
+            <section className="rounded-[15px] bg-[#13151e] border border-white/[0.08] p-3.5 space-y-2.5">
+              <div className="text-[13px] font-semibold text-white">Canlı Özet</div>
+              <button
+                type="button"
+                onClick={() => openTab("stw")}
+                className="w-full flex items-center justify-between gap-2 text-left active:opacity-80"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <DailyQuestEmblem className="w-4 h-4 text-[#38bdf8] shrink-0" />
+                  <span className="text-[12px] text-[#c8cede] truncate">
+                    {vbuckAlertStats
+                      ? `${vbuckAlertStats.missions} STW V-Papel Uyarısı${
+                          vbuckAlertStats.totalVbucks > 0
+                            ? ` (${vbuckAlertStats.totalVbucks} V-P)`
+                            : ""
+                        }`
+                      : "STW V-Papel Uyarıları"}
+                    {dailyQuestCount !== null ? ` · ${dailyQuestCount} Günlük Görev` : ""}
+                  </span>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-[#6d7386] shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openTab("drops")}
+                className="w-full flex items-center justify-between gap-2 text-left active:opacity-80"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ml-[3px] mr-[3px] shrink-0 ${
+                      activeDropWatchersCount > 0
+                        ? "bg-[#22c55e] animate-pulse"
+                        : "bg-white/[0.2]"
+                    }`}
+                  />
+                  <span className="text-[12px] text-[#c8cede] truncate">
+                    {activeDropRuntime
+                      ? `Twitch Drops · Aktif${
+                          activeNextDrop ? ` (%${activeNextDrop.percent})` : ""
+                        }`
+                      : "Twitch Drops · Beklemede"}
+                  </span>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-[#6d7386] shrink-0" />
+              </button>
+            </section>
           </div>
         )}
 
@@ -1157,7 +1558,64 @@ export default function MobileApp() {
 
         {activeTab === "settings" && (
           <div className="space-y-3">
-            <div className="px-4 pt-4">
+            {/* Mobile Home Layout Picker (Concept B default vs Concept C) */}
+            <div className="px-4 pt-4 space-y-2">
+              <div className="text-[12.5px] font-semibold text-white">
+                Mobil Ana Sayfa Tasarımı
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(
+                  [
+                    {
+                      id: "tactical" as MobileHomeLayout,
+                      name: "Tactical Bento",
+                      badge: "Varsayılan",
+                      desc: "Asimetrik Bento, canlı sayaçlar & ince alt bar",
+                    },
+                    {
+                      id: "editorial" as MobileHomeLayout,
+                      name: "Midnight Editorial",
+                      badge: "Alternatif",
+                      desc: "Yuvarlak avatar şeridi & büyük vitrin kartı",
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const selected = homeLayout === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        selectMobileLayout(opt.id);
+                        notify("success", `${opt.name} teması aktif edildi`);
+                      }}
+                      className={`rounded-[13px] p-3 text-left border transition-all active:scale-[0.98] ${
+                        selected
+                          ? "bg-[#151c29] border-[#38bdf8]/60 shadow-[0_0_0_1px_rgba(56,189,248,0.2)]"
+                          : "bg-[#12141c] border-white/[0.08]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[12px] font-semibold text-white truncate">
+                          {opt.name}
+                        </span>
+                        {selected && (
+                          <Check className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+                        )}
+                      </div>
+                      <div className="mt-1 inline-block px-1.5 py-[1px] rounded bg-white/[0.06] text-[9.5px] font-semibold text-[#98a0b8]">
+                        {opt.badge}
+                      </div>
+                      <div className="text-[10.5px] text-[#7f859b] mt-1.5 leading-snug">
+                        {opt.desc}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="px-4">
               <button
                 type="button"
                 onClick={() => void api.openBatteryOptimizationSettings()}
@@ -1231,12 +1689,26 @@ export default function MobileApp() {
         </div>
       )}
 
-      {/* Bottom Navigation Bar — Floating Glass Island + Fortnite-style Filled Vector Icons */}
+      {/* Bottom Navigation Bar — Edge-to-Edge Tactical Precision Dock (B) or Floating Glass Island (C) */}
       <div
-        className="relative z-20 shrink-0 px-3 pt-2 bg-gradient-to-t from-[#0c0d11] via-[#0c0d11]/95 to-transparent"
-        style={{ paddingBottom: "calc(10px + env(safe-area-inset-bottom))" }}
+        className={
+          isTactical
+            ? "relative z-20 shrink-0 border-t border-white/[0.08] bg-[#0b0c10]/96 backdrop-blur-xl"
+            : "relative z-20 shrink-0 px-3 pt-2 bg-gradient-to-t from-[#0c0d12] via-[#0c0d12]/95 to-transparent"
+        }
+        style={{
+          paddingBottom: isTactical
+            ? "calc(6px + env(safe-area-inset-bottom))"
+            : "calc(10px + env(safe-area-inset-bottom))",
+        }}
       >
-        <nav className="mx-auto max-w-[440px] h-[64px] rounded-[22px] bg-[#12141c]/95 backdrop-blur-xl border border-white/[0.11] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-1 grid grid-cols-6 items-center">
+        <nav
+          className={
+            isTactical
+              ? "mx-auto max-w-[480px] h-[58px] px-1 grid grid-cols-6 items-center"
+              : "mx-auto max-w-[440px] h-[64px] rounded-[22px] bg-[#12141c]/95 backdrop-blur-xl border border-white/[0.11] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-1 grid grid-cols-6 items-center"
+          }
+        >
           {(
             [
               { id: "home", label: "Ana" },
@@ -1259,13 +1731,25 @@ export default function MobileApp() {
                 onClick={() =>
                   item.id === "more" ? setMoreOpen((v) => !v) : openTab(item.id)
                 }
-                className={`relative h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all duration-150 ${
-                  active
-                    ? "bg-[#38bdf8]/12 text-[#38bdf8]"
-                    : "text-[#80889b] active:bg-white/[0.06]"
-                }`}
+                className={
+                  isTactical
+                    ? `relative h-[58px] flex flex-col items-center justify-center gap-1 transition-colors duration-150 ${
+                        active ? "text-[#38bdf8]" : "text-[#7a8196] active:text-[#c8cede]"
+                      }`
+                    : `relative h-[52px] rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all duration-150 ${
+                        active
+                          ? "bg-[#38bdf8]/12 text-[#38bdf8]"
+                          : "text-[#80889b] active:bg-white/[0.06]"
+                      }`
+                }
               >
-                {active && (
+                {active && isTactical && (
+                  <span
+                    className="absolute top-0 w-9 h-[2px] rounded-b-full bg-[#38bdf8]"
+                    style={{ boxShadow: "0 0 10px rgba(56,189,248,0.85)" }}
+                  />
+                )}
+                {active && !isTactical && (
                   <span
                     className="absolute bottom-0.5 w-5 h-[2.5px] rounded-full bg-[#38bdf8]"
                     style={{ boxShadow: "0 0 10px rgba(56,189,248,0.85)" }}
