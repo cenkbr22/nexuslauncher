@@ -1824,34 +1824,35 @@ fn spawn_download_job(
     let app_name_c = app_name.clone();
     let title_c = title.clone();
 
+    let initial_ev = DownloadProgressEvent {
+        app_name: app_name_c.clone(),
+        title: title_c.clone(),
+        phase: "analyzing".into(),
+        status_text: if verify_hashes {
+            "Bozuk ve eksik dosyalar taranıyor...".into()
+        } else {
+            "Delta fark analizi hazırlanıyor...".into()
+        },
+        downloaded_bytes: 0,
+        total_download_bytes: 0,
+        written_bytes: 0,
+        total_write_bytes: 0,
+        reused_bytes: 0,
+        download_speed_bps: 0,
+        disk_speed_bps: 0,
+        eta_seconds: None,
+        completed_files: 0,
+        total_files: 0,
+        current_file: String::new(),
+        is_paused: false,
+        error: None,
+    };
+    *latest_ev_ref.lock() = Some(initial_ev.clone());
+    let _ = app_clone.emit("download-progress", initial_ev);
+    discord_rpc_ref.bump();
+    remote_ctrl_ref.notify_state_changed(true);
+
     tokio::spawn(async move {
-        let initial_ev = DownloadProgressEvent {
-            app_name: app_name_c.clone(),
-            title: title_c.clone(),
-            phase: "analyzing".into(),
-            status_text: if verify_hashes {
-                "Bozuk ve eksik dosyalar taranıyor...".into()
-            } else {
-                "Delta fark analizi hazırlanıyor...".into()
-            },
-            downloaded_bytes: 0,
-            total_download_bytes: 0,
-            written_bytes: 0,
-            total_write_bytes: 0,
-            reused_bytes: 0,
-            download_speed_bps: 0,
-            disk_speed_bps: 0,
-            eta_seconds: None,
-            completed_files: 0,
-            total_files: 0,
-            current_file: String::new(),
-            is_paused: false,
-            error: None,
-        };
-        *latest_ev_ref.lock() = Some(initial_ev.clone());
-        let _ = app_clone.emit("download-progress", initial_ev);
-        discord_rpc_ref.bump();
-        remote_ctrl_ref.notify_state_changed(true);
 
         let tag_set: HashSet<String> = selected_tags.iter().cloned().collect();
         let old_manifest = load_local_installed_manifest(&storage, &app_name_c, &install_path);

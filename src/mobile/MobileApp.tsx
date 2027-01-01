@@ -353,7 +353,10 @@ export default function MobileApp() {
   }, [notify]);
 
   const lastServerStatusRef = useRef<string | null>(null);
+  const remoteFetchInFlightRef = useRef(false);
   const loadRemotePcState = useCallback(async (forceSync = false) => {
+    if (remoteFetchInFlightRef.current && !forceSync) return null;
+    remoteFetchInFlightRef.current = true;
     setRemoteLoading(true);
     try {
       const resp = await api.remoteFetchPcState(forceSync);
@@ -362,6 +365,7 @@ export default function MobileApp() {
     } catch {
       return null;
     } finally {
+      remoteFetchInFlightRef.current = false;
       setRemoteLoading(false);
     }
   }, []);
@@ -403,6 +407,10 @@ export default function MobileApp() {
         if (!res.state) {
           void loadRemotePcState(false);
         }
+        // Quick follow-up refresh so analyzing -> live MB/s transition appears immediately
+        window.setTimeout(() => {
+          void loadRemotePcState(false);
+        }, 1200);
       } catch (e) {
         notify("error", "PC komutu gönderilemedi", errorMessage(e));
       } finally {
@@ -525,28 +533,45 @@ export default function MobileApp() {
     return dl;
   }, [remotePc?.state?.active_download]);
 
-  // Adaptive live telemetry polling for paired PC (fast on LAN during downloads, gentle when idle)
+  const isRemoteDownloading = Boolean(remoteActiveDl);
+
+  // Adaptive live telemetry polling for paired PC (stable boolean deps + instant refresh on Home/Library/Resume)
   useEffect(() => {
     if (!remotePc?.paired) return;
-    const isDownloading = Boolean(remoteActiveDl);
-    const intervalMs = isDownloading
+    if (activeTab === "home" || activeTab === "library") {
+      void loadRemotePcState(false);
+    }
+    const intervalMs = isRemoteDownloading
       ? remotePc.transport === "lan"
-        ? 1500
-        : 3200
-      : activeTab === "library"
-      ? 12_000
-      : activeTab === "home"
-      ? 25_000
-      : 45_000;
+        ? 1200
+        : 2500
+      : activeTab === "home" || activeTab === "library"
+      ? remotePc.transport === "lan"
+        ? 4000
+        : 8000
+      : 20_000;
 
     const timer = window.setInterval(() => {
       void loadRemotePcState(false);
     }, intervalMs);
-    return () => window.clearInterval(timer);
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        void loadRemotePcState(false);
+      }
+    };
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
   }, [
     remotePc?.paired,
     remotePc?.transport,
-    remoteActiveDl,
+    isRemoteDownloading,
     activeTab,
     loadRemotePcState,
   ]);
