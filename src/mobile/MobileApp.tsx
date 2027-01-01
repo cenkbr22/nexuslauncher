@@ -21,6 +21,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { AccountAvatar } from "../components/AccountAvatar";
 import { AddAccountModal } from "../components/AddAccountModal";
+import { AddTwitchAccountModal } from "../components/AddTwitchAccountModal";
 import { SocialPanel } from "../components/SocialPanel";
 import { AccountsPage } from "../pages/AccountsPage";
 import { DailyQuestsPage } from "../pages/DailyQuestsPage";
@@ -38,6 +39,8 @@ import type {
   FortniteServerStatus,
   LauncherSettings,
   LibraryGame,
+  TwitchAccountSummary,
+  TwitchDropClaimedEvent,
   TwitchDropsDashboardState,
   UiTheme,
 } from "../types";
@@ -174,6 +177,7 @@ export default function MobileApp() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [addTwitchAccountOpen, setAddTwitchAccountOpen] = useState(false);
 
   const [accounts, setAccounts] = useState<AccountSummary[]>([]);
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
@@ -330,6 +334,7 @@ export default function MobileApp() {
     const freeTimer = window.setInterval(() => void loadFreeGames(true), 10 * 60_000);
     let unlistenTab: (() => void) | null = null;
     let unlistenDrops: (() => void) | null = null;
+    let unlistenDropClaimed: (() => void) | null = null;
     void listen<string>("mobile:open-tab", (ev) => {
       const t = ev.payload as MobileTab;
       if (t && t in TAB_TITLES) setActiveTab(t);
@@ -341,13 +346,26 @@ export default function MobileApp() {
     }).then((fn) => {
       unlistenDrops = fn;
     });
+    void listen<TwitchDropClaimedEvent>("twitch-drop-claimed", (ev) => {
+      const d = ev.payload;
+      if (d) {
+        notify(
+          "success",
+          `Twitch Drop Alındı: ${d.benefit_name}`,
+          `${d.game_name} · ${d.display_name}`
+        );
+      }
+    }).then((fn) => {
+      unlistenDropClaimed = fn;
+    });
     return () => {
       window.clearInterval(srvTimer);
       window.clearInterval(freeTimer);
       unlistenTab?.();
       unlistenDrops?.();
+      unlistenDropClaimed?.();
     };
-  }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus]);
+  }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus, notify]);
 
   useEffect(() => {
     if (activeTab === "library" && library.length === 0 && activeAccount) {
@@ -450,6 +468,20 @@ export default function MobileApp() {
     } finally {
       setClaimingId(null);
     }
+  };
+
+  const handleTwitchAccountAdded = async (acc: TwitchAccountSummary) => {
+    try {
+      const st = await api.getTwitchDropsState();
+      setDropsState(st);
+    } catch {
+      // silent
+    }
+    notify(
+      "success",
+      `Twitch hesabı bağlandı: ${acc.display_name}`,
+      `@${acc.login} drop toplamaya hazır.`
+    );
   };
 
   const handleSelectUiTheme = async (ui_theme: UiTheme) => {
@@ -1075,7 +1107,7 @@ export default function MobileApp() {
           <DropsPage
             dropsState={dropsState}
             onStateChange={setDropsState}
-            onOpenAddAccount={() => setAddAccountOpen(true)}
+            onOpenAddAccount={() => setAddTwitchAccountOpen(true)}
             onNotify={notify}
           />
         )}
@@ -1480,6 +1512,13 @@ export default function MobileApp() {
           void loadRewards();
           notify("success", "Hesap eklendi");
         }}
+      />
+
+      {/* Add Twitch Account Modal */}
+      <AddTwitchAccountModal
+        open={addTwitchAccountOpen}
+        onClose={() => setAddTwitchAccountOpen(false)}
+        onAccountAdded={handleTwitchAccountAdded}
       />
     </div>
   );

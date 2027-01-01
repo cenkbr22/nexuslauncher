@@ -132,23 +132,42 @@ export function AddTwitchAccountModal({
     }
   };
 
+  const copyTextSafe = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        // ignore
+      }
+      document.body.removeChild(ta);
+    }
+  };
+
   const copyCode = async () => {
     if (!session) return;
-    await navigator.clipboard.writeText(session.user_code);
+    await copyTextSafe(session.user_code);
     setCopiedCode(true);
     window.setTimeout(() => setCopiedCode(false), 1800);
   };
 
   const copyLink = async () => {
     if (!session) return;
-    await navigator.clipboard.writeText(session.verification_uri);
+    await copyTextSafe(session.verification_uri);
     setCopiedUrl(true);
     window.setTimeout(() => setCopiedUrl(false), 1800);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-[440px] rounded-[12px] bg-[#14151d] border border-white/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div className="w-full max-w-[440px] max-h-[90dvh] overflow-y-auto rounded-[12px] bg-[#14151d] border border-white/[0.1] shadow-[0_24px_64px_rgba(0,0,0,0.8)]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.07]">
           <div className="flex items-center gap-2.5">
@@ -160,7 +179,7 @@ export function AddTwitchAccountModal({
                 Twitch Hesabı Bağla
               </h2>
               <p className="text-[11.5px] text-[#7d8090]">
-                Yerel DPAPI şifreleme ile kaydedilir
+                Cihazda şifreli olarak yerel kaydedilir
               </p>
             </div>
           </div>
