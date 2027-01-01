@@ -1,6 +1,6 @@
 [package]
 name = "nexus-launcher"
-version = "1.0.76"
+version = "1.0.77"
 description = "Ultra-fast Multi-Account Epic Games & Fortnite Launcher with Chunk-Level Delta Updater"
 authors = ["Nexus"]
 edition = "2021"

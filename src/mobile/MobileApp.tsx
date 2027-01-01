@@ -229,7 +229,7 @@ export default function MobileApp() {
     totalVbucks: number;
   } | null>(null);
   const [dropsState, setDropsState] = useState<TwitchDropsDashboardState>(EMPTY_DROPS);
-  const [appVersion, setAppVersion] = useState("1.0.75");
+  const [appVersion, setAppVersion] = useState("1.0.77");
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null);
   const [remotePc, setRemotePc] = useState<RemotePcStateResponse | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(false);
@@ -445,7 +445,7 @@ export default function MobileApp() {
       const [accs, sett, ver, statuses, drops] = await Promise.all([
         loadAccounts(),
         api.getSettings().catch(() => DEFAULT_SETTINGS),
-        api.getAppVersion().catch(() => "1.0.75"),
+        api.getAppVersion().catch(() => "1.0.77"),
         api.getFortniteCustomStatuses().catch(() => []),
         api.getTwitchDropsState().catch(() => EMPTY_DROPS),
       ]);

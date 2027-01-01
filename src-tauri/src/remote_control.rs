@@ -1610,7 +1610,7 @@ pub async fn fetch_accounts_from_paired_pc(
     }
 
     Err(LauncherError::Remote(
-        "PC'den hesap paketi alınamadı. PC'de güncel Nexus Launcher v1.0.76 açık olmalı.".into(),
+        "PC'den hesap paketi alınamadı. PC'de güncel Nexus Launcher v1.0.77 açık olmalı.".into(),
     ))
 }
 
