@@ -20,6 +20,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { AccountAvatar } from "../components/AccountAvatar";
 import { AddAccountModal } from "../components/AddAccountModal";
@@ -184,6 +185,33 @@ export default function MobileApp() {
     try {
       const list = await api.getEpicFreeGames(force);
       setFreeGames(list);
+      // Fire native mobile notification when a new free game rotates in
+      try {
+        const seenKey = "nexus_notified_free_games_v1";
+        const seenRaw = localStorage.getItem(seenKey);
+        const seen = new Set<string>(seenRaw ? JSON.parse(seenRaw) : []);
+        const freeNow = list.filter((g) => g.status === "free_now");
+        let changed = false;
+        for (const g of freeNow) {
+          if (!seen.has(g.id)) {
+            seen.add(g.id);
+            changed = true;
+            if (seenRaw) {
+              void api.sendMobileNotification({
+                title: "🎁 Yeni Ücretsiz Oyun!",
+                body: `${g.title} şu an Epic'te ücretsiz — tek tıkla ekle`,
+                tab: "free",
+                imageUrl: g.image_url,
+              });
+            }
+          }
+        }
+        if (changed || !seenRaw) {
+          localStorage.setItem(seenKey, JSON.stringify([...seen].slice(-40)));
+        }
+      } catch {
+        // silent
+      }
     } catch {
       // silent
     } finally {
@@ -203,9 +231,20 @@ export default function MobileApp() {
     }
   }, [notify]);
 
+  const lastServerStatusRef = useRef<string | null>(null);
   const loadServerStatus = useCallback(async () => {
     try {
-      setServerStatus(await api.getFortniteServerStatus());
+      const next = await api.getFortniteServerStatus();
+      const prev = lastServerStatusRef.current;
+      if (prev === "DOWN" && next?.status === "UP") {
+        void api.sendMobileNotification({
+          title: "Fortnite Sunucuları Açıldı!",
+          body: "Bakım bitti, şu an çevrimiçi.",
+          tab: "home",
+        });
+      }
+      lastServerStatusRef.current = next?.status ?? null;
+      setServerStatus(next);
     } catch {
       // silent
     }
@@ -228,14 +267,24 @@ export default function MobileApp() {
       void loadFreeGames(false);
       if (accs.length > 0) {
         void loadRewards();
+        // Auto-start real-time social chat & DM notification socket right away
+        void api.socialConnectStart().catch(() => {});
       }
     })();
 
     const srvTimer = window.setInterval(() => void loadServerStatus(), 60_000);
     const freeTimer = window.setInterval(() => void loadFreeGames(true), 10 * 60_000);
+    let unlistenTab: (() => void) | null = null;
+    void listen<string>("mobile:open-tab", (ev) => {
+      const t = ev.payload as MobileTab;
+      if (t && t in TAB_TITLES) setActiveTab(t);
+    }).then((fn) => {
+      unlistenTab = fn;
+    });
     return () => {
       window.clearInterval(srvTimer);
       window.clearInterval(freeTimer);
+      unlistenTab?.();
     };
   }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus]);
 
@@ -382,12 +431,12 @@ export default function MobileApp() {
         {
           paddingTop: "env(safe-area-inset-top)",
           "--sidebar-offset": "0px",
-          "--topbar-offset": "52px",
+          "--topbar-offset": "calc(52px + env(safe-area-inset-top, 0px))",
         } as React.CSSProperties
       }
     >
       {/* Compact Mobile Top Header */}
-      <header className="h-[52px] shrink-0 px-3.5 border-b border-white/[0.07] bg-[#0d0e13]/95 backdrop-blur flex items-center justify-between gap-2.5">
+      <header className="relative z-30 h-[52px] shrink-0 px-3.5 border-b border-white/[0.08] bg-[#0d0e13] flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/logo.png"
@@ -435,7 +484,7 @@ export default function MobileApp() {
       </header>
 
       {/* Main Scrollable Content */}
-      <main className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain relative">
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain relative z-0 isolate">
         {activeTab === "home" && (
           <div className="p-4 space-y-5 pb-6">
             {/* Accounts Card */}
@@ -873,7 +922,25 @@ export default function MobileApp() {
         )}
 
         {activeTab === "settings" && (
-          <SettingsPage
+          <div className="space-y-3">
+            <div className="px-4 pt-4">
+              <button
+                type="button"
+                onClick={() => void api.openBatteryOptimizationSettings()}
+                className="w-full rounded-[12px] bg-[#141926] border border-[#38bdf8]/30 px-4 py-3 text-left flex items-center justify-between gap-3 active:bg-[#1a2235]"
+              >
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-white">
+                    Arka Plan / Pil Kısıtlamasını Kaldır
+                  </div>
+                  <div className="text-[11px] text-[#9fb3cc] mt-0.5">
+                    Ekran kilitliyken Twitch Drops & DM bildirimlerinin kesilmemesi için önerilir
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#38bdf8] shrink-0" />
+              </button>
+            </div>
+            <SettingsPage
             settings={settings}
             appVersion={appVersion}
             appUpdate={null}
@@ -893,6 +960,7 @@ export default function MobileApp() {
               notify("success", "Ayarlar kaydedildi");
             }}
           />
+          </div>
         )}
       </main>
 

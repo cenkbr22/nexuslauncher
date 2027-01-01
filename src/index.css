@@ -791,6 +791,19 @@
   opacity: 0.92;
 }
 
+@media (max-width: 768px) {
+  .fn-shop-section {
+    content-visibility: auto;
+    contain-intrinsic-size: 560px;
+  }
+  .fn-shop-card:hover {
+    transform: none;
+  }
+  .fn-card-bg-plate {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+  }
+}
+
 /* Subtle edge fade for overflowing Social status marquee (driven via Web Animations API) */
 .nexus-marquee-mask {
   -webkit-mask-image: linear-gradient(

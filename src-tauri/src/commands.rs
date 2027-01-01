@@ -5725,6 +5725,28 @@ pub async fn get_all_fortnite_pickaxes(
     fortnite::get_all_fortnite_pickaxes(&state.http, &state.fortnite_caches).await
 }
 
+#[tauri::command]
+pub async fn send_mobile_notification(
+    title: String,
+    body: String,
+    tab: Option<String>,
+    image_url: Option<String>,
+) -> Result<()> {
+    crate::android_notify::push_alert(
+        &title,
+        &body,
+        tab.as_deref().unwrap_or("home"),
+        image_url.as_deref(),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_battery_optimization_settings() -> Result<()> {
+    crate::android_notify::request_open_battery_settings();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

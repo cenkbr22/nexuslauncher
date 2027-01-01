@@ -25,7 +25,7 @@ const DISK_PRUNE_TARGET_BYTES: u64 = 200 * 1024 * 1024;
 /// Background prefetch writes to SSD disk only (0 RAM bloat for unvisited shop images).
 const PREFETCH_RAM_WARM_LIMIT: usize = 0;
 /// Concurrent HTTP/2 streams used by the background prefetcher.
-const PREFETCH_CONCURRENCY: usize = 8;
+const PREFETCH_CONCURRENCY: usize = 12;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 

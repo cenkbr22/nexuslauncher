@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   RefreshCw,
   Pin,
@@ -7,6 +7,7 @@ import {
   Clock,
   Plus,
   ArrowUpDown,
+  GripVertical,
 } from "lucide-react";
 import { api } from "../api";
 import { AccountAvatar } from "../components/AccountAvatar";
@@ -72,6 +73,7 @@ function rewardIconFor(reward: StwDailyReward): string {
 }
 
 type DailySortMode =
+  | "custom"
   | "founder_first"
   | "power_desc"
   | "vbucks_desc"
@@ -79,6 +81,27 @@ type DailySortMode =
   | "rerolls_desc"
   | "base_desc"
   | "name_asc";
+
+const DAILY_ORDER_KEY = "nexus_daily_quests_account_order_v1";
+
+function loadSavedOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(DAILY_ORDER_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOrder(ids: string[]) {
+  try {
+    localStorage.setItem(DAILY_ORDER_KEY, JSON.stringify(ids));
+  } catch {
+    // silent
+  }
+}
 
 function accountVbucksTotal(entry: AccountDailyQuests): number {
   let sum = 0;
@@ -102,7 +125,15 @@ export function DailyQuestsPage({
   );
   const [busyQuestKey, setBusyQuestKey] = useState<string | null>(null);
   const [filterAccountId, setFilterAccountId] = useState<string>("all");
-  const [sortMode, setSortMode] = useState<DailySortMode>("founder_first");
+  const [customOrder, setCustomOrder] = useState<string[]>(() => loadSavedOrder());
+  const [sortMode, setSortMode] = useState<DailySortMode>(() =>
+    loadSavedOrder().length > 0 ? "custom" : "founder_first"
+  );
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const dragStartRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const draggingIdRef = useRef<string | null>(null);
+  const orderDirtyRef = useRef(false);
   const [countdown, setCountdown] = useState<string>(() =>
     getTimeUntilUtcMidnight()
   );
@@ -213,6 +244,14 @@ export function DailyQuestsPage({
 
     return [...filtered].sort((a, b) => {
       switch (sortMode) {
+        case "custom": {
+          const ia = customOrder.indexOf(a.account_id);
+          const ib = customOrder.indexOf(b.account_id);
+          if (ia !== -1 && ib !== -1) return ia - ib;
+          if (ia !== -1) return -1;
+          if (ib !== -1) return 1;
+          return tier(b) - tier(a) || a.display_name.localeCompare(b.display_name, "tr");
+        }
         case "founder_first":
           return (
             tier(b) - tier(a) ||
@@ -256,7 +295,128 @@ export function DailyQuestsPage({
           return a.display_name.localeCompare(b.display_name, "tr");
       }
     });
-  }, [entries, filterAccountId, sortMode]);
+  }, [entries, filterAccountId, sortMode, customOrder]);
+
+  // Keep dragging pointer listeners on window so fast drags never drop
+  const visibleEntriesRef = useRef<AccountDailyQuests[]>([]);
+  visibleEntriesRef.current = visibleEntries;
+
+  const beginDrag = useCallback((accountId: string) => {
+    const currentOrder = visibleEntriesRef.current.map((e) => e.account_id);
+    setCustomOrder((prev) => {
+      const merged = [
+        ...currentOrder,
+        ...prev.filter((id) => !currentOrder.includes(id)),
+      ];
+      return merged;
+    });
+    setSortMode("custom");
+    setDraggingId(accountId);
+    draggingIdRef.current = accountId;
+    orderDirtyRef.current = false;
+    try {
+      navigator.vibrate?.(25);
+    } catch {
+      // silent
+    }
+  }, []);
+
+  const clearLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const startHeaderPointerDown = (
+    accountId: string,
+    e: React.PointerEvent,
+    instant = false
+  ) => {
+    if (filterAccountId !== "all" || visibleEntries.length < 2) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    clearLongPress();
+    dragStartRef.current = { id: accountId, x: e.clientX, y: e.clientY };
+    if (instant) {
+      e.preventDefault();
+      beginDrag(accountId);
+    } else {
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        beginDrag(accountId);
+      }, 260);
+    }
+  };
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const activeId = draggingIdRef.current;
+      if (!activeId) {
+        const st = dragStartRef.current;
+        if (st && Math.hypot(e.clientX - st.x, e.clientY - st.y) > 8) {
+          // User is scrolling normally; cancel long-press drag
+          clearLongPress();
+          dragStartRef.current = null;
+        }
+        return;
+      }
+
+      e.preventDefault();
+
+      // Gentle auto-scroll when dragging near top/bottom edge of mobile viewport
+      const scroller = document.querySelector("main") ?? document.documentElement;
+      if (e.clientY < 105) {
+        scroller.scrollTop -= 14;
+      } else if (e.clientY > window.innerHeight - 115) {
+        scroller.scrollTop += 14;
+      }
+
+      const hit = document.elementsFromPoint(e.clientX, e.clientY);
+      const cardEl = hit.find((el) =>
+        el.hasAttribute("data-daily-account-id")
+      ) as HTMLElement | undefined;
+      const overId = cardEl?.getAttribute("data-daily-account-id");
+      if (!overId || overId === activeId) return;
+
+      setCustomOrder((prev) => {
+        const list = prev.length > 0 ? [...prev] : visibleEntriesRef.current.map((x) => x.account_id);
+        const from = list.indexOf(activeId);
+        const to = list.indexOf(overId);
+        if (from === -1 || to === -1 || from === to) return prev;
+        list.splice(from, 1);
+        list.splice(to, 0, activeId);
+        orderDirtyRef.current = true;
+        return list;
+      });
+    };
+
+    const onUp = () => {
+      clearLongPress();
+      dragStartRef.current = null;
+      if (draggingIdRef.current) {
+        draggingIdRef.current = null;
+        setDraggingId(null);
+        setCustomOrder((latest) => {
+          saveOrder(latest);
+          return latest;
+        });
+        if (orderDirtyRef.current) {
+          orderDirtyRef.current = false;
+          onNotify("success", "Hesap sırası kaydedildi");
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      clearLongPress();
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [clearLongPress, onNotify]);
 
   const totals = useMemo(() => {
     let totalQuests = 0;
@@ -306,7 +466,7 @@ export function DailyQuestsPage({
   }
 
   return (
-    <div className="p-7 space-y-6 max-w-[1320px] mx-auto">
+    <div className="p-4 md:p-7 space-y-5 md:space-y-6 max-w-[1320px] mx-auto">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-white/[0.07]">
         <div>
@@ -342,6 +502,9 @@ export function DailyQuestsPage({
                   title="Hesap sıralaması"
                   className="bg-transparent text-[12px] text-[#e4e6ef] font-medium focus:outline-none cursor-pointer"
                 >
+                  <option value="custom" className="bg-[#13141b]">
+                    Özel Sıra (Basılı Tut)
+                  </option>
                   <option value="founder_first" className="bg-[#13141b]">
                     Kurucu Önce
                   </option>
@@ -486,11 +649,31 @@ export function DailyQuestsPage({
             return (
               <section
                 key={entry.account_id}
-                className="rounded-[10px] bg-[#13141b] border border-white/[0.07] overflow-hidden"
+                data-daily-account-id={entry.account_id}
+                className={`rounded-[10px] bg-[#13141b] border overflow-hidden transition-transform duration-150 ${
+                  draggingId === entry.account_id
+                    ? "border-[#38bdf8] ring-2 ring-[#38bdf8]/60 scale-[1.015] opacity-95 shadow-2xl z-30 relative"
+                    : "border-white/[0.07]"
+                }`}
               >
-                {/* Account Header */}
-                <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                {/* Account Header (long-press anywhere or drag grip to reorder) */}
+                <div
+                  onPointerDown={(e) => startHeaderPointerDown(entry.account_id, e, false)}
+                  className="px-4 md:px-5 py-3.5 md:py-4 border-b border-white/[0.06] flex items-center justify-between gap-2.5 select-none"
+                >
+                  <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
+                    {filterAccountId === "all" && visibleEntries.length > 1 && (
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          startHeaderPointerDown(entry.account_id, e, true);
+                        }}
+                        title="Sıralamak için sürükle"
+                        className="touch-none cursor-grab active:cursor-grabbing text-[#6d7080] hover:text-white -ml-1 p-1 shrink-0"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </div>
+                    )}
                     {accObj ? (
                       <AccountAvatar account={accObj} size="md" />
                     ) : entry.avatar_url ? (

@@ -716,7 +716,13 @@ function observeLookahead(el: Element, onNear: () => void): () => void {
           }
         }
       },
-      { rootMargin: "1400px 0px", threshold: 0.01 }
+      {
+        rootMargin:
+          typeof window !== "undefined" && window.innerWidth < 768
+            ? "420px 0px"
+            : "1400px 0px",
+        threshold: 0.01,
+      }
     );
   }
   lookaheadCallbacks.set(el, onNear);
@@ -968,6 +974,10 @@ const FortniteShopCard = memo(function FortniteShopCard({
             nearView ? (
               images.map((rawSrc, idx) => {
                 if (failedSet.has(idx)) return null;
+                const isNarrow =
+                  typeof window !== "undefined" && window.innerWidth < 768;
+                // On mobile (esp. 32-bit devices), decode only the active image so scrolling stays silky smooth!
+                if (isNarrow && idx !== imgIdx) return null;
                 const isActive = idx === imgIdx;
                 const isLoaded = loadedSet.has(idx);
                 const useDirect = directFallbackSet.has(idx);
@@ -979,7 +989,7 @@ const FortniteShopCard = memo(function FortniteShopCard({
                     key={`${entry.offer_id}-${idx}`}
                     src={resolvedSrc}
                     alt={entry.name}
-                    loading="eager"
+                    loading={priority && idx === 0 ? "eager" : "lazy"}
                     decoding="async"
                     fetchPriority={
                       priority && idx === 0

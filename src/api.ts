@@ -575,6 +575,20 @@ export const api = {
     }),
   sendTestDropNotification: () =>
     invoke<void>("send_test_drop_notification"),
+  sendMobileNotification: (params: {
+    title: string;
+    body: string;
+    tab?: string;
+    imageUrl?: string | null;
+  }) =>
+    invoke<void>("send_mobile_notification", {
+      title: params.title,
+      body: params.body,
+      tab: params.tab ?? null,
+      imageUrl: params.imageUrl ?? null,
+    }),
+  openBatteryOptimizationSettings: () =>
+    invoke<void>("open_battery_optimization_settings"),
 
   // 3D Cosmetic Viewer (On-Demand Sidecar & Optional Module)
   getViewer3DStatus: () => invoke<Viewer3DStatus>("get_viewer3d_status"),

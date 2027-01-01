@@ -1,3 +1,4 @@
+pub mod android_notify;
 pub mod commands;
 pub mod diagnostics;
 pub mod discord_rpc;
@@ -250,6 +251,7 @@ fn run_mobile() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("NexusLauncher"));
+            android_notify::init_ipc_dir(app_data_dir.clone());
             let storage = storage::StorageManager::with_dir(app_data_dir)
                 .expect("Android depolama klasörü oluşturulamadı");
             let state = AppState::initialize_with_storage(storage)
@@ -257,6 +259,7 @@ fn run_mobile() {
             *img_cache_slot.write() = Some(state.shop_img_cache.clone());
             state.console.attach_app_handle(app.handle().clone());
             state.twitch_drops.attach_app_handle(app.handle().clone());
+            android_notify::spawn_reply_listener(app.handle().clone());
 
             let twitch_mgr = state.twitch_drops.clone();
             app.manage(state);
@@ -699,6 +702,8 @@ macro_rules! nexus_invoke_handler {
             commands::stop_all_twitch_miners,
             commands::claim_twitch_drop,
             commands::send_test_drop_notification,
+            commands::send_mobile_notification,
+            commands::open_battery_optimization_settings,
             commands::get_viewer3d_status,
             commands::ensure_viewer3d_started,
             commands::prewarm_viewer3d,

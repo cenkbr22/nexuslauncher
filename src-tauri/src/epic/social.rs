@@ -1923,6 +1923,50 @@ async fn run_social_connect_loop(
                                     if !conv_id.is_empty() {
                                         if let Some(m) = parse_message_value(conv_id, msg_val) {
                                             if !m.is_system {
+                                                #[cfg(target_os = "android")]
+                                                if m.sender_id != account_id && !m.body.is_empty() {
+                                                    let app_n = app.clone();
+                                                    let http_n = http.clone();
+                                                    let tok_n = token.clone();
+                                                    let acc_id_n = account_id.clone();
+                                                    let conv_n = m.conversation_id.clone();
+                                                    let sender_n = m.sender_id.clone();
+                                                    let text_n = m.body.clone();
+                                                    tokio::spawn(async move {
+                                                        use tauri::Manager;
+                                                        let ids = vec![sender_n.clone()];
+                                                        let names = bulk_fetch_display_names(&http_n, &tok_n, &ids).await;
+                                                        let display = names
+                                                            .get(&sender_n)
+                                                            .cloned()
+                                                            .unwrap_or_else(|| "Arkadaş".to_string());
+                                                        let avatar_url = {
+                                                            let st = app_n.state::<crate::commands::AppState>();
+                                                            if let Ok((tid, mut acc)) = st.checkout_account(Some(acc_id_n.clone())).await {
+                                                                let av = if let Ok(av_tok) = ensure_fresh_token_checked(&http_n, &mut acc).await {
+                                                                    bulk_fetch_avatar_urls(&http_n, &av_tok, &ids)
+                                                                        .await
+                                                                        .get(&sender_n)
+                                                                        .cloned()
+                                                                } else {
+                                                                    None
+                                                                };
+                                                                st.commit_account(tid, acc).await;
+                                                                av
+                                                            } else {
+                                                                None
+                                                            }
+                                                        };
+                                                        crate::android_notify::push_dm_notification(
+                                                            &acc_id_n,
+                                                            &conv_n,
+                                                            &sender_n,
+                                                            &display,
+                                                            &text_n,
+                                                            avatar_url.as_deref(),
+                                                        );
+                                                    });
+                                                }
                                                 let _ = app.emit("social:new-message", m);
                                             }
                                         }

@@ -233,6 +233,42 @@ impl TwitchDropsManager {
         let maybe_handle = self.app_handle.lock().clone();
         if let Some(handle) = maybe_handle {
             let snapshot = self.get_dashboard_state().await;
+            #[cfg(target_os = "android")]
+            {
+                let active_rt = snapshot
+                    .runtimes
+                    .values()
+                    .find(|rt| {
+                        rt.state == "watching"
+                            || rt.state == "starting"
+                            || rt.state == "switching"
+                            || rt.state == "sleeping"
+                    });
+                if let Some(rt) = active_rt {
+                    let game = rt.active_game.as_deref().unwrap_or("Twitch Drops");
+                    let next_drop = rt.drops.iter().find(|d| !d.claimed);
+                    if let Some(d) = next_drop {
+                        let ch = rt.current_channel.as_deref().unwrap_or("");
+                        let title = format!("{} · %{}", game, d.percent);
+                        let body = if ch.is_empty() {
+                            format!("{} ({}/{})", d.name, d.current_minutes, d.required_minutes)
+                        } else {
+                            format!("{} · {} ({}/{})", d.name, ch, d.current_minutes, d.required_minutes)
+                        };
+                        crate::android_notify::push_drop_progress(true, &title, &body, d.percent, false);
+                    } else {
+                        crate::android_notify::push_drop_progress(
+                            true,
+                            &format!("{game} · Twitch Drops"),
+                            &rt.status_message,
+                            0,
+                            true,
+                        );
+                    }
+                } else {
+                    crate::android_notify::push_drop_progress(false, "", "", 0, false);
+                }
+            }
             let _ = handle.emit("twitch-drop-state", &snapshot);
         }
     }
@@ -288,7 +324,19 @@ impl TwitchDropsManager {
                     }
                 }
                 #[cfg(mobile)]
-                let _ = (notify_enabled, only_bg);
+                {
+                    let _ = only_bg;
+                    if notify_enabled {
+                        let title = format!("🎉 Drop Alındı · {}", ev.game_name);
+                        let body = format!("{} — {}", ev.drop_name, ev.benefit_name);
+                        crate::android_notify::push_alert(
+                            &title,
+                            &body,
+                            "drops",
+                            ev.benefit_image.as_deref(),
+                        );
+                    }
+                }
             }
         }
     }
