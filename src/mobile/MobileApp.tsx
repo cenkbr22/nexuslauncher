@@ -275,16 +275,23 @@ export default function MobileApp() {
     const srvTimer = window.setInterval(() => void loadServerStatus(), 60_000);
     const freeTimer = window.setInterval(() => void loadFreeGames(true), 10 * 60_000);
     let unlistenTab: (() => void) | null = null;
+    let unlistenDrops: (() => void) | null = null;
     void listen<string>("mobile:open-tab", (ev) => {
       const t = ev.payload as MobileTab;
       if (t && t in TAB_TITLES) setActiveTab(t);
     }).then((fn) => {
       unlistenTab = fn;
     });
+    void listen<TwitchDropsDashboardState>("twitch-drop-state", (ev) => {
+      if (ev.payload) setDropsState(ev.payload);
+    }).then((fn) => {
+      unlistenDrops = fn;
+    });
     return () => {
       window.clearInterval(srvTimer);
       window.clearInterval(freeTimer);
       unlistenTab?.();
+      unlistenDrops?.();
     };
   }, [loadAccounts, loadFreeGames, loadRewards, loadServerStatus]);
 
@@ -484,9 +491,53 @@ export default function MobileApp() {
       </header>
 
       {/* Main Scrollable Content */}
-      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain relative z-0 isolate">
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain relative">
         {activeTab === "home" && (
           <div className="p-4 space-y-5 pb-6">
+            {/* Live Twitch Drops Active Pill (when mining in background) */}
+            {(() => {
+              const activeRt = Object.values(dropsState.runtimes).find(
+                (rt) =>
+                  rt.state === "watching" ||
+                  rt.state === "starting" ||
+                  rt.state === "switching"
+              );
+              if (!activeRt) return null;
+              const nextDrop = activeRt.drops.find((d) => !d.claimed);
+              return (
+                <button
+                  type="button"
+                  onClick={() => openTab("drops")}
+                  className="w-full rounded-[13px] bg-gradient-to-r from-[#9146ff]/18 via-[#171625] to-[#13151e] border border-[#9146ff]/35 p-3 text-left space-y-2 active:scale-[0.99] transition-transform"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-[#22c55e] animate-pulse shrink-0" />
+                      <span className="text-[12.5px] font-bold text-white truncate">
+                        {activeRt.active_game || "Twitch Drops Aktif"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#c4b5fd] tabular-nums shrink-0">
+                      {nextDrop ? `%${nextDrop.percent}` : "Canlı"}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#a7abbe] truncate">
+                    {nextDrop
+                      ? `${nextDrop.name} · ${nextDrop.current_minutes}/${nextDrop.required_minutes} dk`
+                      : activeRt.status_message}
+                  </div>
+                  {nextDrop && (
+                    <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#9146ff] to-[#38bdf8]"
+                        style={{ width: `${Math.min(100, Math.max(4, nextDrop.percent))}%` }}
+                      />
+                    </div>
+                  )}
+                </button>
+              );
+            })()}
+
             {/* Accounts Card */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -538,9 +589,9 @@ export default function MobileApp() {
                       <div
                         key={acc.account_id}
                         onClick={() => !acc.is_active && void handleSwitchAccount(acc.account_id)}
-                        className={`rounded-[11px] p-3 border flex items-center justify-between gap-3 ${
+                        className={`rounded-[13px] p-3 border flex items-center justify-between gap-3 transition-all active:scale-[0.99] ${
                           acc.is_active
-                            ? "bg-[#171923] border-white/[0.2]"
+                            ? "bg-gradient-to-r from-[#171d2c] to-[#131520] border-[#38bdf8]/40 shadow-[0_4px_18px_rgba(56,189,248,0.08)]"
                             : "bg-[#13141b] border-white/[0.07]"
                         }`}
                       >
@@ -577,25 +628,54 @@ export default function MobileApp() {
             {/* Quick Shortcuts Grid */}
             <section className="grid grid-cols-2 gap-2.5">
               {[
-                { tab: "daily" as MobileTab, label: "Günlük Görevler", img: "https://bot.withsay.com/assets/dq.webp" },
-                { tab: "stw" as MobileTab, label: "Harita Uyarıları", img: "https://bot.withsay.com/assets/stw.png" },
-                { tab: "fortnite" as MobileTab, label: "Fortnite Merkezi", icon: Sparkles },
-                { tab: "drops" as MobileTab, label: "Twitch Drops", icon: Tv },
+                {
+                  tab: "daily" as MobileTab,
+                  label: "Günlük Görevler",
+                  sub: "STW & V-Papel",
+                  icon: Layers,
+                  tint: "bg-[#38bdf8]/14 text-[#38bdf8] border-[#38bdf8]/25",
+                },
+                {
+                  tab: "stw" as MobileTab,
+                  label: "Harita Uyarıları",
+                  sub: "Günlük ödüller",
+                  icon: AlertTriangle,
+                  tint: "bg-[#f59e0b]/14 text-[#fbbf24] border-[#f59e0b]/25",
+                },
+                {
+                  tab: "fortnite" as MobileTab,
+                  label: "Fortnite Merkezi",
+                  sub: "İstatistik & Ban",
+                  icon: Sparkles,
+                  tint: "bg-[#818cf8]/14 text-[#a5b4fc] border-[#818cf8]/25",
+                },
+                {
+                  tab: "drops" as MobileTab,
+                  label: "Twitch Drops",
+                  sub: "Arka plan miner",
+                  icon: Tv,
+                  tint: "bg-[#9146ff]/16 text-[#c4b5fd] border-[#9146ff]/30",
+                },
               ].map((item) => (
                 <button
                   key={item.tab}
                   type="button"
                   onClick={() => openTab(item.tab)}
-                  className="rounded-[11px] bg-[#14151c] active:bg-[#1c1e28] border border-white/[0.08] p-3.5 flex items-center gap-2.5 text-left"
+                  className="rounded-[13px] bg-[#13151e] active:bg-[#1b1e2b] border border-white/[0.08] p-3 flex items-center gap-2.5 text-left transition-colors"
                 >
-                  {"img" in item && item.img ? (
-                    <img src={item.img} alt={item.label} className="w-5 h-5 object-contain shrink-0" />
-                  ) : item.icon ? (
-                    <item.icon className="w-5 h-5 text-[#7dd3fc] shrink-0" />
-                  ) : null}
-                  <span className="text-[12.5px] font-semibold text-[#f1f3f8] leading-tight">
-                    {item.label}
-                  </span>
+                  <div
+                    className={`w-9 h-9 rounded-[10px] border flex items-center justify-center shrink-0 ${item.tint}`}
+                  >
+                    <item.icon className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-semibold text-[#f4f6fb] leading-tight truncate">
+                      {item.label}
+                    </div>
+                    <div className="text-[10.5px] text-[#7c8093] leading-tight mt-0.5 truncate">
+                      {item.sub}
+                    </div>
+                  </div>
                 </button>
               ))}
             </section>
@@ -999,7 +1079,7 @@ export default function MobileApp() {
 
       {/* Bottom Navigation Bar — Floating Glass Island + Fortnite-style Filled Vector Icons */}
       <div
-        className="shrink-0 px-3 pt-2 bg-gradient-to-t from-[#0c0d11] via-[#0c0d11]/95 to-transparent"
+        className="relative z-20 shrink-0 px-3 pt-2 bg-gradient-to-t from-[#0c0d11] via-[#0c0d11]/95 to-transparent"
         style={{ paddingBottom: "calc(10px + env(safe-area-inset-bottom))" }}
       >
         <nav className="mx-auto max-w-[440px] h-[64px] rounded-[22px] bg-[#12141c]/95 backdrop-blur-xl border border-white/[0.11] shadow-[0_12px_32px_rgba(0,0,0,0.55)] px-1 grid grid-cols-6 items-center">
@@ -1168,48 +1248,57 @@ export default function MobileApp() {
       {/* "Daha" Bottom Sheet */}
       {moreOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/65 flex items-end"
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-[2px] flex items-end"
           onClick={() => setMoreOpen(false)}
         >
           <div
-            className="w-full rounded-t-[18px] bg-[#13151d] border-t border-white/[0.12] p-4 space-y-1.5"
-            style={{ paddingBottom: "calc(16px + env(safe-area-inset-bottom))" }}
+            className="w-full rounded-t-[22px] bg-[#13151d] border-t border-white/[0.12] p-4 space-y-1.5 shadow-[0_-12px_40px_rgba(0,0,0,0.65)]"
+            style={{ paddingBottom: "calc(18px + env(safe-area-inset-bottom))" }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-2 mb-1 border-b border-white/[0.08]">
-              <span className="text-[14px] font-bold text-white">Diğer Özellikler</span>
+            <div className="w-10 h-1 rounded-full bg-white/[0.18] mx-auto mb-2.5" />
+            <div className="flex items-center justify-between pb-2.5 mb-1 border-b border-white/[0.08]">
+              <span className="text-[14.5px] font-bold text-white">Diğer Özellikler</span>
               <button
                 type="button"
                 aria-label="Kapat"
                 onClick={() => setMoreOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/[0.06] flex items-center justify-center"
+                className="w-8 h-8 rounded-full bg-white/[0.07] active:bg-white/[0.14] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             {[
-              { id: "fortnite" as MobileTab, label: "Fortnite Merkezi (STW, Winterfest, Ban)", icon: Sparkles },
-              { id: "daily" as MobileTab, label: "Günlük Görevler", icon: Layers },
-              { id: "stw" as MobileTab, label: "STW Harita Uyarıları", icon: AlertTriangle },
-              { id: "free" as MobileTab, label: "Haftalık Ücretsiz Oyunlar", icon: Gift },
-              { id: "library" as MobileTab, label: "Epic Kütüphane (2D)", icon: LayoutGrid },
-              { id: "drops" as MobileTab, label: "Twitch Drops Miner", icon: Tv },
-              { id: "accounts" as MobileTab, label: "Hesap Yönetimi", icon: Users },
-              { id: "settings" as MobileTab, label: "Ayarlar & Konsol", icon: Settings },
+              { id: "fortnite" as MobileTab, label: "Fortnite Merkezi", desc: "STW, Winterfest, Ban & Özel Durum", icon: Sparkles, tint: "bg-[#818cf8]/15 text-[#a5b4fc]" },
+              { id: "stw" as MobileTab, label: "STW Harita Uyarıları", desc: "Canlı V-Papel veren görevler", icon: AlertTriangle, tint: "bg-[#f59e0b]/15 text-[#fbbf24]" },
+              { id: "free" as MobileTab, label: "Ücretsiz Oyunlar", desc: "Tek tıkla hesaba ekle", icon: Gift, tint: "bg-[#22c55e]/15 text-[#4ade80]" },
+              { id: "library" as MobileTab, label: "Epic Kütüphane", desc: "Tüm oyunların 2D listesi", icon: LayoutGrid, tint: "bg-[#38bdf8]/15 text-[#7dd3fc]" },
+              { id: "drops" as MobileTab, label: "Twitch Drops Miner", desc: "Ekran kilitliyken arka planda kas", icon: Tv, tint: "bg-[#9146ff]/18 text-[#c4b5fd]" },
+              { id: "accounts" as MobileTab, label: "Hesap Yönetimi", desc: "Epic hesapları ve token araçları", icon: Users, tint: "bg-[#0ea5e9]/15 text-[#38bdf8]" },
+              { id: "settings" as MobileTab, label: "Ayarlar & Pil", desc: "Bildirimler, arka plan & konsol", icon: Settings, tint: "bg-white/[0.08] text-[#cbd5e1]" },
             ].map((row) => (
               <button
                 key={row.id}
                 type="button"
                 onClick={() => openTab(row.id)}
-                className="w-full h-11 px-3 rounded-[10px] active:bg-white/[0.08] flex items-center justify-between text-left"
+                className={`w-full py-2 px-2.5 rounded-[12px] active:bg-white/[0.08] flex items-center justify-between text-left transition-colors ${
+                  activeTab === row.id ? "bg-white/[0.06]" : ""
+                }`}
               >
-                <div className="flex items-center gap-3">
-                  <row.icon className="w-4.5 h-4.5 text-[#7dd3fc]" />
-                  <span className="text-[13.5px] font-medium text-[#f1f3f8]">
-                    {row.label}
-                  </span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className={`w-9 h-9 rounded-[10px] flex items-center justify-center shrink-0 ${row.tint}`}>
+                    <row.icon className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-[#f4f6fb] truncate">
+                      {row.label}
+                    </div>
+                    <div className="text-[11px] text-[#7c8093] truncate">
+                      {row.desc}
+                    </div>
+                  </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-[#6d7180]" />
+                <ChevronRight className="w-4 h-4 text-[#6d7180] shrink-0" />
               </button>
             ))}
           </div>

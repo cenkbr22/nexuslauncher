@@ -174,7 +174,7 @@ export function StwAlertsPage({
     : 0;
 
   return (
-    <div className="p-7 space-y-6 max-w-[1320px] mx-auto">
+    <div className="p-4 md:p-7 space-y-5 md:space-y-6 max-w-[1320px] mx-auto">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-white/[0.07]">
         <div>

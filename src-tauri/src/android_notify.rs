@@ -43,6 +43,8 @@ mod imp {
     pub fn init_ipc_dir(base_dir: PathBuf) {
         let ipc = base_dir.join("android_ipc");
         let _ = fs::create_dir_all(&ipc);
+        let _ = fs::write(ipc.join("events.jsonl"), "");
+        let _ = fs::write(ipc.join("ipc_ready"), "1");
         let _ = IPC_DIR.set(ipc);
     }
 

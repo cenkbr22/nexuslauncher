@@ -264,14 +264,14 @@ impl AppState {
         Ok(summary)
     }
 
-    async fn checkout_account(&self, requested: Option<String>) -> Result<(String, StoredAccount)> {
+    pub(crate) async fn checkout_account(&self, requested: Option<String>) -> Result<(String, StoredAccount)> {
         let vault = self.vault.lock().await;
         let id = Self::resolve_target_account_id(&vault, requested)?;
         let acc = vault.accounts[&id].clone();
         Ok((id, acc))
     }
 
-    async fn commit_account(&self, target_id: String, acc: StoredAccount) {
+    pub(crate) async fn commit_account(&self, target_id: String, acc: StoredAccount) {
         let mut vault = self.vault.lock().await;
         if vault.accounts.contains_key(&target_id) {
             vault.accounts.insert(target_id, acc);

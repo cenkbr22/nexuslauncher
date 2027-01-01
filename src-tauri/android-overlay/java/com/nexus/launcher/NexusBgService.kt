@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -59,17 +60,41 @@ class NexusBgService : Service() {
             val avatar: Bitmap? = null,
         )
 
+        fun candidateIpcDirs(ctx: Context): List<File> {
+            val dirs = mutableListOf<File>()
+            try {
+                dirs.add(File(ctx.filesDir, "android_ipc"))
+            } catch (_: Throwable) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    dirs.add(File(ctx.dataDir, "android_ipc"))
+                } catch (_: Throwable) {
+                }
+            }
+            return dirs.distinctBy { it.absolutePath }
+        }
+
         fun ipcDir(ctx: Context): File {
-            val d = File(ctx.filesDir, "android_ipc")
-            if (!d.exists()) d.mkdirs()
-            return d
+            val candidates = candidateIpcDirs(ctx)
+            val matched = candidates.firstOrNull { File(it, "ipc_ready").exists() }
+                ?: candidates.firstOrNull { File(it, "events.jsonl").exists() }
+                ?: candidates.first()
+            if (!matched.exists()) matched.mkdirs()
+            return matched
         }
 
         fun appendCommand(ctx: Context, obj: JSONObject) {
-            try {
-                val f = File(ipcDir(ctx), "replies.jsonl")
-                f.appendText(obj.toString() + "\n")
-            } catch (_: Throwable) {
+            val line = obj.toString() + "\n"
+            val candidates = candidateIpcDirs(ctx)
+            val ready = candidates.filter { File(it, "ipc_ready").exists() }
+            val targets = if (ready.isNotEmpty()) ready else candidates
+            for (dir in targets) {
+                try {
+                    if (!dir.exists()) dir.mkdirs()
+                    File(dir, "replies.jsonl").appendText(line)
+                } catch (_: Throwable) {
+                }
             }
         }
 
@@ -243,7 +268,12 @@ class NexusBgService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureChannels()
-        startForeground(NOTIF_ID_FG, buildIdleNotification())
+        val notif = buildIdleNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID_FG, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID_FG, notif)
+        }
         acquireWakeLock()
         startWorker()
     }
@@ -424,8 +454,7 @@ class NexusBgService : Service() {
         if (running) return
         running = true
         workerThread = Thread({
-            val eventsFile = File(ipcDir(this), "events.jsonl")
-            var offset = if (eventsFile.exists()) eventsFile.length() else 0L
+            val offsets = HashMap<String, Long>()
             var lastWakeRefresh = System.currentTimeMillis()
 
             while (running) {
@@ -436,7 +465,11 @@ class NexusBgService : Service() {
                         lastWakeRefresh = System.currentTimeMillis()
                     }
 
-                    if (eventsFile.exists()) {
+                    for (dir in candidateIpcDirs(this)) {
+                        val eventsFile = File(dir, "events.jsonl")
+                        if (!eventsFile.exists()) continue
+                        val key = eventsFile.absolutePath
+                        var offset = offsets[key] ?: 0L
                         val len = eventsFile.length()
                         if (len < offset) offset = 0L // file rotated/truncated
                         if (len > offset) {
@@ -444,6 +477,7 @@ class NexusBgService : Service() {
                                 if (offset > 0) ins.skip(offset)
                                 val data = ins.readBytes()
                                 offset += data.size
+                                offsets[key] = offset
                                 val text = String(data, Charsets.UTF_8)
                                 for (rawLine in text.lineSequence()) {
                                     val line = rawLine.trim()
@@ -451,9 +485,11 @@ class NexusBgService : Service() {
                                     handleEventLine(line)
                                 }
                             }
+                        } else if (!offsets.containsKey(key)) {
+                            offsets[key] = len
                         }
                     }
-                    Thread.sleep(600L)
+                    Thread.sleep(550L)
                 } catch (_: InterruptedException) {
                     break
                 } catch (_: Throwable) {

@@ -606,9 +606,98 @@ export function DropsPage({
   const selectedQueue = selectedRuntime?.queue ?? selectedAccount?.queue ?? [];
 
   return (
-    <div className="h-full flex min-h-0 overflow-hidden bg-[#0c0d11]">
-      {/* ── LEFT ACCOUNT RAIL ─────────────────────────────────────────────── */}
-      <aside className="w-[248px] xl:w-[268px] shrink-0 border-r border-white/[0.06] bg-[#101116] flex flex-col min-h-0">
+    <div className="h-full flex flex-col md:flex-row min-h-0 overflow-hidden bg-[#0c0d11]">
+      {/* ── MOBILE HORIZONTAL TWITCH ACCOUNT BAR (<768px) ─────────────────── */}
+      <div className="md:hidden shrink-0 border-b border-white/[0.06] bg-[#101116] px-3 py-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[12.5px] font-semibold text-[#f4f4f6]">
+              NexusDROP
+            </span>
+            <span className="px-1.5 py-0.5 rounded-[5px] bg-white/[0.06] text-[10px] font-medium text-[#8e91a0] tabular-nums">
+              {accounts.length}
+            </span>
+            {activeWatchersCount > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#86efac]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e] animate-pulse" />
+                {activeWatchersCount} aktif
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {accounts.length > 1 && (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => handleGlobalToggleAll(activeWatchersCount === 0)}
+                className="h-7 px-2.5 rounded-[6px] bg-white/[0.06] border border-white/[0.08] text-[11px] font-medium text-[#d4d6e0] inline-flex items-center gap-1"
+              >
+                {activeWatchersCount > 0 ? (
+                  <>
+                    <Square className="w-2.5 h-2.5 fill-current text-[#fca5a5]" />
+                    Durdur
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-2.5 h-2.5 fill-current text-[#22c55e]" />
+                    Tümü
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenAddAccount}
+              className="h-7 px-2.5 rounded-[6px] bg-white/[0.08] text-[#f4f4f6] text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <Plus className="w-3 h-3" />
+              Ekle
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+          {accounts.map((acc) => {
+            const rt = runtimes[acc.user_id];
+            const meta = statusMeta(rt, acc.session_valid);
+            const selected = acc.user_id === selectedAccount?.user_id;
+            return (
+              <button
+                key={acc.user_id}
+                type="button"
+                onClick={() => setSelectedUserId(acc.user_id)}
+                className={`shrink-0 flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-[10px] border transition-colors ${
+                  selected
+                    ? "bg-[#9146ff]/15 border-[#9146ff]/50 text-white"
+                    : "bg-[#151720] border-white/[0.08] text-[#b4b7c5]"
+                }`}
+              >
+                <div className="relative shrink-0">
+                  {acc.avatar_url ? (
+                    <img
+                      src={acc.avatar_url}
+                      alt={acc.display_name}
+                      className="w-6 h-6 rounded-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-6 h-6 rounded-full bg-[#232534] flex items-center justify-center text-[10px] font-semibold uppercase">
+                      {acc.display_name.slice(0, 2)}
+                    </div>
+                  )}
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#101116] ${meta.dotClass}`}
+                  />
+                </div>
+                <span className="text-[11.5px] font-semibold max-w-[96px] truncate">
+                  {acc.display_name}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ── LEFT ACCOUNT RAIL (Desktop ≥768px) ────────────────────────────── */}
+      <aside className="hidden md:flex w-[248px] xl:w-[268px] shrink-0 border-r border-white/[0.06] bg-[#101116] flex-col min-h-0">
         {/* Rail Header */}
         <div className="h-[52px] shrink-0 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -775,8 +864,8 @@ export function DropsPage({
       {selectedAccount && (
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Unified Account Header + Integrated Navigation Tabs */}
-          <header className="shrink-0 px-6 pt-4 border-b border-white/[0.06] bg-[#101117]">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5">
+          <header className="shrink-0 px-3.5 md:px-6 pt-3 md:pt-4 border-b border-white/[0.06] bg-[#101117]">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 md:gap-3 pb-3 md:pb-3.5">
               {/* Selected Account Identity */}
               <div className="flex items-center gap-3 min-w-0">
                 {selectedAccount.avatar_url ? (
@@ -935,7 +1024,7 @@ export function DropsPage({
             </div>
 
             {/* Integrated Tab Strip */}
-            <nav className="flex items-center gap-5 -mb-px">
+            <nav className="flex items-center gap-4 md:gap-5 -mb-px overflow-x-auto">
               {(
                 [
                   {
@@ -967,7 +1056,7 @@ export function DropsPage({
                     key={t.id}
                     type="button"
                     onClick={() => setDetailTab(t.id)}
-                    className={`relative pb-2.5 text-[12.5px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`relative pb-2.5 text-[12.5px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       active
                         ? "text-[#f4f4f6]"
                         : "text-[#787b8a] hover:text-[#d0d2dc]"
@@ -1021,7 +1110,7 @@ export function DropsPage({
           )}
 
           {/* Scrollable Body */}
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          <div className="flex-1 overflow-y-auto px-3.5 md:px-6 py-4 md:py-5 space-y-5">
             {/* ═══════════════════════════════════════════════════════════════
                 TAB 1: AKTİF KAMPANYALAR
                 ═══════════════════════════════════════════════════════════════ */}

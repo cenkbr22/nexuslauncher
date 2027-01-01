@@ -8,7 +8,6 @@ import {
   Star,
   Archive,
   Loader2,
-  Shirt,
   X,
   SlidersHorizontal,
   Layers,
@@ -450,18 +449,37 @@ export function LockerPage({
 
   if (accounts.length === 0) {
     return (
-      <div className="p-8 max-w-[1280px] mx-auto">
-        <div className="rounded-[10px] bg-[#16161b] border border-white/[0.07] p-12 text-center">
-          <Shirt className="w-10 h-10 text-[#6e6e7c] mx-auto mb-3" />
+      <div className="p-4 md:p-8 max-w-[1280px] mx-auto">
+        <div className="rounded-[14px] bg-[#14161f] border border-white/[0.08] p-7 md:p-12 text-center">
+          <div className="w-14 h-14 rounded-[16px] bg-[#38bdf8]/12 border border-[#38bdf8]/25 flex items-center justify-center mx-auto mb-3.5">
+            <svg viewBox="0 0 24 24" className="w-7 h-7" aria-hidden="true">
+              <path
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9.6 6.4a2.45 2.45 0 1 1 4.1 1.8c-.7.63-1.7 1.15-1.7 2.2v.6"
+              />
+              <path
+                fill="rgba(56,189,248,0.18)"
+                stroke="#38bdf8"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 11 3.7 16.5c-.9.6-.47 2 .62 2h15.36c1.09 0 1.52-1.4.62-2L12 11Z"
+              />
+            </svg>
+          </div>
           <h2 className="text-[16px] font-semibold text-[#f4f4f6]">
             Dolabı görüntülemek için hesap bağlayın
           </h2>
-          <p className="text-[13px] text-[#8a8a98] mt-1 mb-5">
+          <p className="text-[13px] text-[#8a8a98] mt-1.5 mb-5 max-w-[340px] mx-auto">
             Kıyafetlerinizi, kazmalarınızı ve tüm kozmetiklerinizi inceleyin veya tek tıkla Fortnite.GG bağlantısı oluşturun.
           </p>
           <button
             onClick={onOpenAddAccount}
-            className="h-9 px-4 rounded-[7px] bg-[#f4f4f6] hover:bg-white text-[#0b0c10] text-[13px] font-semibold transition-colors cursor-pointer"
+            className="h-10 px-5 rounded-[9px] bg-[#f4f4f6] hover:bg-white text-[#0b0c10] text-[13px] font-semibold transition-colors cursor-pointer"
           >
             Epic Hesabı Bağla
           </button>
@@ -471,7 +489,7 @@ export function LockerPage({
   }
 
   return (
-    <div className="p-7 space-y-5 max-w-[1360px] mx-auto">
+    <div className="p-4 md:p-7 space-y-4 md:space-y-5 max-w-[1360px] mx-auto">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

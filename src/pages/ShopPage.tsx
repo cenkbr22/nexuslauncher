@@ -1954,15 +1954,15 @@ export function ShopPage({
         }`}
       >
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <img
               src={ICON_SHOP}
               alt="Mağaza"
-              className="w-9 h-9 object-contain drop-shadow"
+              className="w-7 h-7 sm:w-9 sm:h-9 object-contain drop-shadow"
             />
             <div>
-              <h1 className="font-black italic text-[24px] leading-none tracking-tight text-white uppercase drop-shadow">
+              <h1 className="font-black italic text-[19px] sm:text-[24px] leading-none tracking-tight text-white uppercase drop-shadow">
                 İÇERİK MAĞAZASI
               </h1>
               <p className="text-[12px] text-white/75 mt-1 flex flex-wrap items-center gap-1.5 drop-shadow">
@@ -2050,42 +2050,42 @@ export function ShopPage({
         </div>
 
         {/* Sub-Tabs + Compact Search/Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.12] pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-white/[0.12] pb-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 sm:pb-0 sm:flex-wrap">
             <button
               onClick={() => setSubTab("browse")}
-              className={`h-9 px-4 rounded-[8px] text-[13px] font-bold flex items-center gap-2 transition-all ${
+              className={`h-8 sm:h-9 px-3 sm:px-4 rounded-[8px] text-[12px] sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-all ${
                 subTab === "browse"
                   ? "bg-white text-[#0f1118] shadow-md"
                   : "bg-[#0e111a]/80 text-white/75 hover:text-white hover:bg-white/[0.12] border border-white/[0.1]"
               }`}
             >
-              <img src={ICON_SHOP} alt="" className="w-4 h-4 object-contain" />
-              <span>Mağaza &amp; Satın Al</span>
+              <img src={ICON_SHOP} alt="" className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain" />
+              <span>Mağaza</span>
             </button>
 
             <button
               onClick={() => setSubTab("gift")}
-              className={`h-9 px-4 rounded-[8px] text-[13px] font-bold flex items-center gap-2 transition-all ${
+              className={`h-8 sm:h-9 px-3 sm:px-4 rounded-[8px] text-[12px] sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-all ${
                 subTab === "gift"
                   ? "bg-white text-[#0f1118] shadow-md"
                   : "bg-[#0e111a]/80 text-white/75 hover:text-white hover:bg-white/[0.12] border border-white/[0.1]"
               }`}
             >
-              <img src={ICON_GIFT} alt="" className="w-4 h-4 object-contain" />
-              <span>Hediye Gönder</span>
+              <img src={ICON_GIFT} alt="" className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain" />
+              <span>Hediye</span>
             </button>
 
             <button
               onClick={() => setSubTab("refund")}
-              className={`h-9 px-4 rounded-[8px] text-[13px] font-bold flex items-center gap-2 transition-all ${
+              className={`h-8 sm:h-9 px-3 sm:px-4 rounded-[8px] text-[12px] sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-all ${
                 subTab === "refund"
                   ? "bg-white text-[#0f1118] shadow-md"
                   : "bg-[#0e111a]/80 text-white/75 hover:text-white hover:bg-white/[0.12] border border-white/[0.1]"
               }`}
             >
-              <img src={ICON_RETURN} alt="" className="w-4 h-4 object-contain" />
-              <span>İade İşlemleri</span>
+              <img src={ICON_RETURN} alt="" className="w-3.5 h-3.5 sm:w-4 sm:h-4 object-contain" />
+              <span>İade</span>
               {refundOverview && (
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10.5px] tabular-nums ${
@@ -2108,7 +2108,7 @@ export function ShopPage({
               return (
                 <button
                   onClick={() => setSubTab("wishlist")}
-                  className={`h-9 px-4 rounded-[8px] text-[13px] font-bold flex items-center gap-2 transition-all ${
+                  className={`h-8 sm:h-9 px-3 sm:px-4 rounded-[8px] text-[12px] sm:text-[13px] font-bold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-all ${
                     subTab === "wishlist"
                       ? "bg-white text-[#0f1118] shadow-md"
                       : "bg-[#0e111a]/80 text-white/75 hover:text-white hover:bg-white/[0.12] border border-white/[0.1]"
