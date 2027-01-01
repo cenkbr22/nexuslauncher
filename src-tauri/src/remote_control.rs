@@ -134,6 +134,68 @@ pub struct RemoteCommandResult {
     pub state: Option<RemotePcState>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteSyncEpicAccount {
+    pub account_id: String,
+    pub display_name: String,
+    pub device_id: String,
+    pub secret: String,
+    pub added_at: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub skin_featured_url: Option<String>,
+    #[serde(default)]
+    pub skin_name: Option<String>,
+    #[serde(default)]
+    pub skin_id: Option<String>,
+    #[serde(default)]
+    pub rarity_color: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub email_masked: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteSyncTwitchAccount {
+    pub user_id: String,
+    pub login: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    pub client_id: String,
+    #[serde(default)]
+    pub unique_id: String,
+    pub added_at: String,
+    #[serde(default)]
+    pub queue: Vec<String>,
+    #[serde(default)]
+    pub auto_start: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteAccountSyncBundle {
+    pub req_id: String,
+    pub created_at_ms: i64,
+    #[serde(default)]
+    pub active_epic_account_id: Option<String>,
+    #[serde(default)]
+    pub epic_accounts: Vec<RemoteSyncEpicAccount>,
+    #[serde(default)]
+    pub twitch_accounts: Vec<RemoteSyncTwitchAccount>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteAccountSyncResult {
+    pub epic_imported: usize,
+    pub twitch_imported: usize,
+    pub message: String,
+}
+
 fn generate_secret_b64() -> String {
     let mut key = [0u8; 32];
     OsRng.fill_bytes(&mut key);
@@ -169,6 +231,13 @@ pub fn derive_topics(secret: &[u8; 32]) -> (String, String) {
         format!("nlr-c-{}", &cmd_hex[..24]),
         format!("nlr-s-{}", &state_hex[..24]),
     )
+}
+
+pub fn derive_account_sync_topic(secret: &[u8; 32]) -> String {
+    let mut h = Sha256::new();
+    h.update(b"nexus-acct-v1:");
+    h.update(secret);
+    format!("nlr-a-{}", &hex::encode(h.finalize())[..24])
 }
 
 pub fn encrypt_payload<T: Serialize>(secret: &[u8; 32], value: &T) -> Result<String> {
@@ -588,6 +657,86 @@ pub async fn build_pc_state_snapshot(app: &AppHandle) -> RemotePcState {
 }
 
 #[cfg(not(mobile))]
+pub async fn build_account_sync_bundle(
+    app: &AppHandle,
+    req_id: String,
+) -> RemoteAccountSyncBundle {
+    use crate::commands::AppState;
+
+    let state = app.state::<AppState>();
+    let (active_epic_account_id, epic_accounts) = {
+        let vault = state.vault.lock().await;
+        let active_id = vault.active_account_id.clone();
+        let mut ordered: Vec<RemoteSyncEpicAccount> = Vec::new();
+        for id in &vault.order {
+            if let Some(a) = vault.accounts.get(id) {
+                ordered.push(RemoteSyncEpicAccount {
+                    account_id: a.account_id.clone(),
+                    display_name: a.display_name.clone(),
+                    device_id: a.device_id.clone(),
+                    secret: a.secret.clone(),
+                    added_at: a.added_at.clone(),
+                    avatar_url: a.avatar_url.clone(),
+                    skin_featured_url: a.skin_featured_url.clone(),
+                    skin_name: a.skin_name.clone(),
+                    skin_id: a.skin_id.clone(),
+                    rarity_color: a.rarity_color.clone(),
+                    country: a.country.clone(),
+                    email_masked: a.email_masked.clone(),
+                });
+            }
+        }
+        for (id, a) in &vault.accounts {
+            if !ordered.iter().any(|x| &x.account_id == id) {
+                ordered.push(RemoteSyncEpicAccount {
+                    account_id: a.account_id.clone(),
+                    display_name: a.display_name.clone(),
+                    device_id: a.device_id.clone(),
+                    secret: a.secret.clone(),
+                    added_at: a.added_at.clone(),
+                    avatar_url: a.avatar_url.clone(),
+                    skin_featured_url: a.skin_featured_url.clone(),
+                    skin_name: a.skin_name.clone(),
+                    skin_id: a.skin_id.clone(),
+                    rarity_color: a.rarity_color.clone(),
+                    country: a.country.clone(),
+                    email_masked: a.email_masked.clone(),
+                });
+            }
+        }
+        (active_id, ordered)
+    };
+
+    let twitch_accounts: Vec<RemoteSyncTwitchAccount> = state
+        .twitch_drops
+        .export_stored_accounts()
+        .await
+        .into_iter()
+        .map(|t| RemoteSyncTwitchAccount {
+            user_id: t.user_id,
+            login: t.login,
+            display_name: t.display_name,
+            avatar_url: t.avatar_url,
+            access_token: t.access_token,
+            refresh_token: t.refresh_token,
+            client_id: t.client_id,
+            unique_id: t.unique_id,
+            added_at: t.added_at,
+            queue: t.queue,
+            auto_start: t.auto_start,
+        })
+        .collect();
+
+    RemoteAccountSyncBundle {
+        req_id,
+        created_at_ms: Utc::now().timestamp_millis(),
+        active_epic_account_id,
+        epic_accounts,
+        twitch_accounts,
+    }
+}
+
+#[cfg(not(mobile))]
 async fn execute_remote_command(app: &AppHandle, cmd: RemoteCommand) -> RemoteCommandResult {
     use crate::commands::AppState;
 
@@ -836,6 +985,24 @@ async fn handle_lan_http_conn(
                 Err(_) => ("HTTP/1.1 403 Forbidden", "unauthorized".to_string()),
             }
         }
+        ("POST", "/v1/sync-accounts") => {
+            let body_str = String::from_utf8_lossy(body_slice);
+            match decrypt_payload::<RemoteCommand>(&secret, &body_str) {
+                Ok(cmd) if cmd.action == "sync_accounts" => {
+                    let st = app.state::<AppState>();
+                    if st.remote_control.accept_command_once(&cmd).is_err() {
+                        ("HTTP/1.1 403 Forbidden", "rejected".to_string())
+                    } else {
+                        let bundle = build_account_sync_bundle(&app, cmd.req_id).await;
+                        match encrypt_payload(&secret, &bundle) {
+                            Ok(enc) => ("HTTP/1.1 200 OK", enc),
+                            Err(_) => ("HTTP/1.1 500 Internal Server Error", String::new()),
+                        }
+                    }
+                }
+                _ => ("HTTP/1.1 403 Forbidden", "unauthorized".to_string()),
+            }
+        }
         _ => ("HTTP/1.1 404 Not Found", String::new()),
     };
 
@@ -969,6 +1136,21 @@ async fn run_ntfy_cmd_subscriber_loop(
                 let http_exec = st.http.clone();
                 let st_topic = state_topic.clone();
                 tokio::spawn(async move {
+                    if cmd.action == "sync_accounts" {
+                        let bundle = build_account_sync_bundle(&app_exec, cmd.req_id).await;
+                        if let Ok(enc) = encrypt_payload(&secret, &bundle) {
+                            let sync_topic = derive_account_sync_topic(&secret);
+                            let _ = http_exec
+                                .post(format!("{NTFY_BASE}/{sync_topic}"))
+                                .header("X-Priority", "1")
+                                .header("X-Title", "nexus-acct")
+                                .body(enc)
+                                .timeout(Duration::from_secs(8))
+                                .send()
+                                .await;
+                        }
+                        return;
+                    }
                     let res = execute_remote_command(&app_exec, cmd).await;
                     if let Some(snap) = res.state {
                         publish_state_to_ntfy(&http_exec, &secret, &st_topic, &snap).await;
@@ -1345,6 +1527,91 @@ pub async fn send_paired_pc_command(
         message: ok_msg,
         state: updated_state,
     })
+}
+
+pub async fn fetch_accounts_from_paired_pc(
+    http: &reqwest::Client,
+    mgr: &RemoteControlManager,
+) -> Result<RemoteAccountSyncBundle> {
+    let paired = mgr.get_paired_pc().ok_or_else(|| {
+        LauncherError::Remote("Önce Ayarlar üzerinden PC'ni QR ile eşleştir.".into())
+    })?;
+    let secret = decode_secret(&paired.secret_b64)?;
+    let req_id = uuid::Uuid::new_v4().to_string();
+    let cmd = RemoteCommand {
+        req_id: req_id.clone(),
+        ts_ms: Utc::now().timestamp_millis(),
+        action: "sync_accounts".into(),
+        app_name: None,
+        namespace: None,
+        catalog_item_id: None,
+        title: None,
+    };
+
+    // 1) Try direct LAN first (fastest & never leaves local Wi-Fi)
+    if !paired.lan_addr.trim().is_empty() {
+        let url = format!("http://{}/v1/sync-accounts", paired.lan_addr.trim());
+        if let Ok(enc) = encrypt_payload(&secret, &cmd) {
+            if let Ok(resp) = http
+                .post(&url)
+                .body(enc)
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(body) = resp.text().await {
+                        if let Ok(bundle) = decrypt_payload::<RemoteAccountSyncBundle>(&secret, &body) {
+                            return Ok(bundle);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2) Encrypted Internet Relay fallback (ntfy.sh)
+    let (cmd_topic, _) = derive_topics(&secret);
+    let sync_topic = derive_account_sync_topic(&secret);
+    post_cmd_to_ntfy(http, &cmd_topic, &secret, &cmd).await?;
+
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(850)).await;
+        let url = format!("{NTFY_BASE}/{sync_topic}/json?poll=1&since=90s");
+        let Ok(resp) = http.get(&url).timeout(Duration::from_secs(5)).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(text) = resp.text().await else {
+            continue;
+        };
+        for line in text.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            if val.get("event").and_then(|v| v.as_str()) != Some("message") {
+                continue;
+            }
+            let Some(msg) = val.get("message").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if let Ok(bundle) = decrypt_payload::<RemoteAccountSyncBundle>(&secret, msg) {
+                if bundle.req_id == req_id {
+                    return Ok(bundle);
+                }
+            }
+        }
+    }
+
+    Err(LauncherError::Remote(
+        "PC'den hesap paketi alınamadı. PC'de güncel Nexus Launcher v1.0.76 açık olmalı.".into(),
+    ))
 }
 
 #[cfg(test)]

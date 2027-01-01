@@ -393,6 +393,15 @@ impl TwitchDropsManager {
         Ok(summary)
     }
 
+    pub async fn export_stored_accounts(&self) -> Vec<StoredTwitchAccount> {
+        let vault = self.vault.lock().await;
+        vault
+            .order
+            .iter()
+            .filter_map(|id| vault.accounts.get(id).cloned())
+            .collect()
+    }
+
     pub async fn remove_account(&self, user_id: &str) -> Result<TwitchDropsDashboardState> {
         if let Some(ctrl) = self.controls.lock().remove(user_id) {
             ctrl.request_stop();

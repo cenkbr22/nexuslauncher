@@ -48,6 +48,7 @@ import type {
   QuickClaimFreeGameResult,
   RedeemCodeResult,
   RefundOverview,
+  RemoteAccountSyncResult,
   RemoteCommandResult,
   RemoteHostStatus,
   RemotePcStateResponse,
@@ -713,6 +714,8 @@ export const api = {
       catalogItemId: params.catalogItemId ?? null,
       title: params.title ?? null,
     }),
+  remoteImportAccountsFromPc: () =>
+    invoke<RemoteAccountSyncResult>("remote_import_accounts_from_pc"),
 
   // OS Helpers
   openExternalUrl: (url: string) => openUrl(url),

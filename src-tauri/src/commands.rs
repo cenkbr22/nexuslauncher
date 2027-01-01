@@ -14,7 +14,8 @@ use crate::diagnostics::{
 };
 use crate::discord_rpc::{DiscordRpcController, DiscordRpcStatus, DISCORD_APP_ID};
 use crate::remote_control::{
-    self, RemoteCommandResult, RemoteControlManager, RemoteHostStatus, RemotePcStateResponse,
+    self, RemoteAccountSyncResult, RemoteCommandResult, RemoteControlManager, RemoteHostStatus,
+    RemotePcStateResponse,
 };
 use crate::updater::{self, AppUpdateInfo, CURRENT_APP_VERSION};
 use crate::viewer3d::{Viewer3DManager, Viewer3DStatus};
@@ -6045,6 +6046,94 @@ pub async fn remote_send_pc_command(
         title,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn remote_import_accounts_from_pc(
+    state: State<'_, AppState>,
+) -> Result<RemoteAccountSyncResult> {
+    let bundle =
+        remote_control::fetch_accounts_from_paired_pc(&state.http, &state.remote_control).await?;
+
+    let mut epic_imported = 0usize;
+    {
+        let mut vault = state.vault.lock().await;
+        for ea in bundle.epic_accounts {
+            if ea.account_id.is_empty() || ea.device_id.is_empty() || ea.secret.is_empty() {
+                continue;
+            }
+            let stored = StoredAccount {
+                account_id: ea.account_id.clone(),
+                display_name: ea.display_name,
+                device_id: ea.device_id,
+                secret: ea.secret,
+                added_at: ea.added_at,
+                avatar_url: ea.avatar_url,
+                skin_featured_url: ea.skin_featured_url,
+                skin_name: ea.skin_name,
+                skin_id: ea.skin_id,
+                rarity_color: ea.rarity_color,
+                country: ea.country,
+                email_masked: ea.email_masked,
+                access_token: None,
+                access_token_expires_at: None,
+                refresh_token: None,
+                refresh_token_expires_at: None,
+                launcher_access_token: None,
+                launcher_access_token_expires_at: None,
+                session_valid: true,
+            };
+            if !vault.order.contains(&ea.account_id) {
+                vault.order.push(ea.account_id.clone());
+            }
+            vault.accounts.insert(ea.account_id, stored);
+            epic_imported += 1;
+        }
+        if vault.active_account_id.is_none() {
+            if let Some(ref pc_active) = bundle.active_epic_account_id {
+                if vault.accounts.contains_key(pc_active) {
+                    vault.active_account_id = Some(pc_active.clone());
+                }
+            }
+            if vault.active_account_id.is_none() {
+                vault.active_account_id = vault.order.first().cloned();
+            }
+        }
+        state.storage.save_vault(&vault)?;
+    }
+
+    let mut twitch_imported = 0usize;
+    for ta in bundle.twitch_accounts {
+        if ta.user_id.is_empty() || ta.access_token.is_empty() {
+            continue;
+        }
+        let stored_tw = crate::twitch::storage::StoredTwitchAccount {
+            user_id: ta.user_id,
+            login: ta.login,
+            display_name: ta.display_name,
+            avatar_url: ta.avatar_url,
+            access_token: ta.access_token,
+            refresh_token: ta.refresh_token,
+            client_id: ta.client_id,
+            unique_id: ta.unique_id,
+            added_at: ta.added_at,
+            session_valid: true,
+            queue: ta.queue,
+            auto_start: ta.auto_start,
+            claimed_drop_ids: Vec::new(),
+            claimed_history: Vec::new(),
+        };
+        if state.twitch_drops.upsert_account(stored_tw).await.is_ok() {
+            twitch_imported += 1;
+        }
+    }
+
+    let msg = format!("{epic_imported} Epic ve {twitch_imported} Twitch hesabı PC'den aktarıldı.");
+    Ok(RemoteAccountSyncResult {
+        epic_imported,
+        twitch_imported,
+        message: msg,
+    })
 }
 
 #[cfg(test)]

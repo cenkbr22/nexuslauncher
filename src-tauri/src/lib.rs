@@ -771,6 +771,7 @@ macro_rules! nexus_invoke_handler {
             commands::remote_unpair_pc,
             commands::remote_fetch_pc_state,
             commands::remote_send_pc_command,
+            commands::remote_import_accounts_from_pc,
         ]
     };
 }

@@ -1395,3 +1395,9 @@ export interface RemoteCommandResult {
   message: string;
   state: RemotePcState | null;
 }
+
+export interface RemoteAccountSyncResult {
+  epic_imported: number;
+  twitch_imported: number;
+  message: string;
+}

@@ -235,6 +235,7 @@ export default function MobileApp() {
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteCmdBusy, setRemoteCmdBusy] = useState<string | null>(null);
   const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [syncingPcAccounts, setSyncingPcAccounts] = useState(false);
   const [libSearch, setLibSearch] = useState("");
   const [libFilter, setLibFilter] = useState<"all" | "installed" | "updates">("all");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -401,6 +402,25 @@ export default function MobileApp() {
     },
     [loadRemotePcState, notify, remoteCmdBusy]
   );
+
+  const handleImportAccountsFromPc = useCallback(async () => {
+    if (syncingPcAccounts) return;
+    setSyncingPcAccounts(true);
+    try {
+      const res = await api.remoteImportAccountsFromPc();
+      await loadAccounts();
+      void loadRewards();
+      api
+        .getTwitchDropsState()
+        .then(setDropsState)
+        .catch(() => {});
+      notify("success", "Hesaplar PC'den aktarıldı!", res.message);
+    } catch (e) {
+      notify("error", "Hesaplar aktarılamadı", errorMessage(e));
+    } finally {
+      setSyncingPcAccounts(false);
+    }
+  }, [loadAccounts, loadRewards, notify, syncingPcAccounts]);
 
   const loadServerStatus = useCallback(async () => {
     try {
@@ -1173,6 +1193,23 @@ export default function MobileApp() {
                       className="w-full h-8.5 rounded-[8px] bg-[#f4f5f8] active:bg-white text-[#0b0c10] text-[11.5px] font-semibold"
                     >
                       + Giriş Yap
+                    </button>
+                    <button
+                      type="button"
+                      disabled={syncingPcAccounts}
+                      onClick={() =>
+                        remotePc?.paired
+                          ? void handleImportAccountsFromPc()
+                          : setPairModalOpen(true)
+                      }
+                      className="w-full h-8 rounded-[8px] bg-[#38bdf8]/14 active:bg-[#38bdf8]/24 border border-[#38bdf8]/35 text-[#7dd3fc] text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                    >
+                      {syncingPcAccounts ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <QrCode className="w-3 h-3" />
+                      )}
+                      {remotePc?.paired ? "PC'den Aktar" : "QR ile Aktar"}
                     </button>
                   </div>
                 )}
@@ -2363,27 +2400,44 @@ export default function MobileApp() {
                         </div>
                       )}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="space-y-2">
                       <button
                         type="button"
-                        onClick={() => setPairModalOpen(true)}
-                        className="flex-1 h-8.5 rounded-[8px] bg-white/[0.08] active:bg-white/[0.15] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+                        disabled={syncingPcAccounts}
+                        onClick={() => void handleImportAccountsFromPc()}
+                        className="w-full h-9 rounded-[9px] bg-[#38bdf8]/15 active:bg-[#38bdf8]/25 border border-[#38bdf8]/40 disabled:opacity-50 text-[#7dd3fc] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
                       >
-                        <QrCode className="w-3.5 h-3.5 text-[#7dd3fc]" />
-                        Yeniden Eşle
+                        {syncingPcAccounts ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        {syncingPcAccounts
+                          ? "Hesaplar Aktarılıyor..."
+                          : "PC'deki Epic & Twitch Hesaplarını Aktar"}
                       </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.remoteUnpairPc();
-                          setRemotePc(null);
-                          notify("info", "PC eşleşmesi kaldırıldı");
-                        }}
-                        className="h-8.5 px-3 rounded-[8px] bg-[#ef4444]/12 active:bg-[#ef4444]/22 border border-[#ef4444]/30 text-[#fca5a5] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
-                      >
-                        <Unlink className="w-3.5 h-3.5" />
-                        Ayır
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPairModalOpen(true)}
+                          className="flex-1 h-8.5 rounded-[8px] bg-white/[0.08] active:bg-white/[0.15] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5"
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-[#7dd3fc]" />
+                          Yeniden Eşle
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.remoteUnpairPc();
+                            setRemotePc(null);
+                            notify("info", "PC eşleşmesi kaldırıldı");
+                          }}
+                          className="h-8.5 px-3 rounded-[8px] bg-[#ef4444]/12 active:bg-[#ef4444]/22 border border-[#ef4444]/30 text-[#fca5a5] text-[12px] font-semibold inline-flex items-center justify-center gap-1"
+                        >
+                          <Unlink className="w-3.5 h-3.5" />
+                          Ayır
+                        </button>
+                      </div>
                     </div>
                   </>
                 ) : (
@@ -2821,6 +2875,9 @@ export default function MobileApp() {
                 : "Şifreli internet rölesi üzerinden bağlantı kuruldu"
               : "Eşleşme kaydedildi; PC açık olduğunda otomatik bağlanır"
           );
+          if (accounts.length === 0 && resp.online) {
+            void handleImportAccountsFromPc();
+          }
         }}
       />
     </div>

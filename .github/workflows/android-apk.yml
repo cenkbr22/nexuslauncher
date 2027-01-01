@@ -177,9 +177,21 @@ jobs:
           gradle_path = Path("src-tauri/gen/android/app/build.gradle.kts")
           text = gradle_path.read_text(encoding="utf-8")
 
-          # Lower minSdk to 24 for older 32-bit phones
-          import re
+          # Lower minSdk to 24 for older 32-bit phones & auto-increment versionCode every CI run
+          import os, re
           text = re.sub(r"minSdk\s*=\s*\d+", "minSdk = 24", text)
+          run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1")
+          next_vcode = 1000000 + run_num
+          if re.search(r"versionCode\s*=", text):
+              text = re.sub(r"versionCode\s*=\s*[^\r\n]+", f"versionCode = {next_vcode}", text)
+          else:
+              text = re.sub(
+                  r"(minSdk\s*=\s*24)",
+                  rf"\1\n        versionCode = {next_vcode}",
+                  text,
+                  count=1,
+              )
+          print(f"Configured Android versionCode = {next_vcode}")
 
           # Ensure signingConfigs reads env vars directly (zero Java imports, bulletproof across Gradle 8/9+)
           if 'signingConfigs' not in text:
@@ -292,24 +304,28 @@ jobs:
 
       - name: Prepare signing keystore (uses GitHub Secrets if provided, else generates keystore)
         run: |
-          KEYSTORE_PATH="$GITHUB_WORKSPACE/nexus-release.jks"
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/nexus-release.p12"
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
             KEYSTORE_PASS="${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
             KEY_ALIAS="${{ secrets.ANDROID_KEY_ALIAS }}"
             KEY_PASS="${{ secrets.ANDROID_KEY_PASSWORD }}"
+            echo "Using PERMANENT signing keystore from GitHub Secrets (in-place updates guaranteed)!"
           else
             KEYSTORE_PASS="nexusmobile123"
             KEY_ALIAS="nexus"
             KEY_PASS="nexusmobile123"
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
+              -storetype PKCS12 \
               -storepass "$KEYSTORE_PASS" \
               -alias "$KEY_ALIAS" \
               -keypass "$KEY_PASS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Nexus Launcher,O=Nexus,C=TR"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set; using ephemeral keystore (cannot update over previous APKs)."
           fi
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASS" | head -n 12 || true
           cat <<EOF > src-tauri/gen/android/keystore.properties
           storeFile=$KEYSTORE_PATH
           storePassword=$KEYSTORE_PASS
@@ -352,6 +368,8 @@ jobs:
               ALIGNED="${apk%.apk}-aligned.apk"
               "$ZIPALIGN" -f -p 4 "$apk" "$ALIGNED" && mv "$ALIGNED" "$apk"
               "$APKSIGNER" sign \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
                 --ks "$NEXUS_KS_PATH" \
                 --ks-pass pass:"$NEXUS_KS_PASS" \
                 --ks-key-alias "$NEXUS_KEY_ALIAS" \
